@@ -1,0 +1,25 @@
+{
+  "name": "bug-report-bridge",
+  "version": "0.1.0",
+  "description": "Forge app: turn support tickets into dev bugs, detect duplicates, and notify customers when fixed.",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "lint": "forge lint",
+    "deploy": "forge deploy",
+    "tunnel": "forge tunnel",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@forge/api": "^8.5.0",
+    "@forge/bridge": "^7.3.0",
+    "@forge/kvs": "^2.1.2",
+    "@forge/react": "^12.5.0",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "graphql": "^16.15.0"
+  }
+}

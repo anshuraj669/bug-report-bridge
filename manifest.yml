@@ -1,0 +1,438 @@
+# Bug Report Bridge — Forge app manifest
+# Run `forge register` once to add the app id below `app:`.
+
+modules:
+  # ---------------------------------------------------------------
+  # Issue panel: shows "Escalate to Dev" on JSM tickets and
+  # "Affected customers" on bugs in the dev project.
+  # ---------------------------------------------------------------
+  jira:issuePanel:
+    - key: bug-bridge-panel
+      resource: panel
+      resolver:
+        function: resolver
+      render: native
+      title: Bug Report Bridge
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  # ---------------------------------------------------------------
+  # Rovo agent + reusable actions (Best Agents bonus)
+  # ---------------------------------------------------------------
+  rovo:agent:
+    - key: bug-bridge-agent
+      name: Bug Report Bridge
+      description: Turns support tickets into clean dev bugs, finds duplicates, and
+        tells customers when bugs are fixed.
+      prompt: resource:prompts;agent-prompt.txt
+      conversationStarters:
+        - Escalate this ticket to the dev team
+        - Is there already a bug for this ticket?
+        - How many customers are affected by this bug?
+        - Which bugs are hurting customers the most?
+        - Notify customers that this bug is fixed
+        - Who should fix this, and has anyone worked on it before?
+        - Where is the fix for this ticket?
+        - What changed recently that could have caused this?
+        - Which fixes didn't hold?
+      actions:
+        - draft-bug-from-ticket
+        - find-duplicate-bugs
+        - escalate-ticket
+        - get-bug-customer-impact
+        - notify-affected-customers
+        - get-support-context
+        - list-top-customer-bugs
+        - find-experts-and-related-work
+        - get-fix-progress
+        - report-fix-ready
+        - find-recent-changes
+        - set-person-away
+        - check-regressions
+        - reopen-as-regression
+
+  # ---------------------------------------------------------------
+  # MCP server (Best app with MCP bonus). Exposes tools to Rovo Studio and
+  # to external MCP clients (Claude Code, Cursor, ...) at
+  # https://mcp.atlassian.com/forge/<appId> once a site admin enables it.
+  # All read-only except report-fix-ready, which only saves a reviewed
+  # summary on the bug. Escalate / notify are deliberately NOT exposed.
+  # ---------------------------------------------------------------
+  rovo:mcp:
+    - key: bug-bridge-mcp
+      name: Bug Report Bridge
+      tools:
+        - list-top-customer-bugs
+        - get-support-context
+        - get-bug-customer-impact
+        - find-duplicate-bugs
+        - find-experts-and-related-work
+        - get-fix-progress
+        - report-fix-ready
+        - find-recent-changes
+        - check-regressions
+
+  action:
+    - key: get-support-context
+      name: Get customer context for a bug
+      function: actionGetSupportContext
+      actionVerb: GET
+      description: |
+        For a dev bug (e.g. DEV-42), returns what customers reported via support: ticket text plus
+        a summary of symptoms, environments, repro steps and exact error messages.
+        Use before fixing or reproducing a bug. No contact details.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The dev bug key, e.g. DEV-42
+        includeAiSummary:
+          title: Include summary
+          type: boolean
+          required: false
+          description: Default true. Set false to return only the raw ticket text (faster).
+
+    - key: list-top-customer-bugs
+      name: List top customer-impacting bugs
+      function: actionListTopBugs
+      actionVerb: GET
+      description: |
+        Lists dev bugs ranked by how many customer support tickets are linked to them
+        (ticket count, distinct customers, latest report, status, priority).
+        Use this to decide what to fix next or to answer "which bugs hurt customers most?".
+      inputs:
+        limit:
+          title: Limit
+          type: integer
+          required: false
+          description: Number of bugs to return, 1-25. Default 10.
+        includeDone:
+          title: Include done bugs
+          type: boolean
+          required: false
+          description: Default false. Set true to include bugs that are already resolved.
+
+    - key: draft-bug-from-ticket
+      name: Draft bug from support ticket
+      function: actionDraftBug
+      actionVerb: GET
+      description: |
+        Reads a support ticket and returns a draft bug report (title, steps, expected/actual,
+        environment, severity, missing info) plus the raw ticket text so you can improve the
+        wording. Creates nothing.
+      inputs:
+        ticketKey:
+          title: Ticket key
+          type: string
+          required: true
+          description: The support ticket key, e.g. HELP-12
+
+    - key: find-duplicate-bugs
+      name: Find duplicate bugs
+      function: actionFindDuplicates
+      actionVerb: GET
+      description: |
+        Searches open bugs in the dev project and returns ones that likely describe the
+        same problem as the given support ticket, with a confidence score and reason.
+      inputs:
+        ticketKey:
+          title: Ticket key
+          type: string
+          required: true
+          description: The support ticket key, e.g. HELP-12
+
+    - key: escalate-ticket
+      name: Escalate ticket to dev
+      function: actionEscalate
+      actionVerb: CREATE
+      description: |
+        Escalates a support ticket to the dev team. If existingBugKey is given, links the
+        ticket to that bug. Otherwise creates a new bug and links it; pass your improved
+        title, steps and severity. Always confirm with the user before calling this.
+      inputs:
+        ticketKey:
+          title: Ticket key
+          type: string
+          required: true
+          description: The support ticket key, e.g. HELP-12
+        existingBugKey:
+          title: Existing bug key
+          type: string
+          required: false
+          description: Optional. A dev bug key (e.g. DEV-42) to link to instead of
+            creating a new bug.
+        title:
+          title: Bug title
+          type: string
+          required: false
+          description: Optional. A clear, specific bug title you wrote from the ticket text.
+        stepsToReproduce:
+          title: Steps to reproduce
+          type: string
+          required: false
+          description: Optional. One step per line, written from the ticket text.
+        severity:
+          title: Severity
+          type: string
+          required: false
+          description: Optional. One of Critical, High, Medium, Low.
+        assigneeAccountId:
+          title: Assignee account id
+          type: string
+          required: false
+          description: Optional. accountId of the person to assign the new bug to, e.g. an expert from find-experts-and-related-work.
+
+    - key: get-bug-customer-impact
+      name: Get bug customer impact
+      function: actionGetImpact
+      actionVerb: GET
+      description: |
+        Returns how many support tickets and customers are linked to a dev bug, with the
+        list of tickets, reporters, and first/latest report dates.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The dev bug key, e.g. DEV-42
+
+    - key: notify-affected-customers
+      name: Notify affected customers
+      function: actionNotify
+      actionVerb: UPDATE
+      description: |
+        Posts a plain-language "this is fixed" update as a public comment on every support
+        ticket linked to the bug. Use only when the bug is fixed. Confirm with the user first.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The dev bug key, e.g. DEV-42
+
+    - key: find-experts-and-related-work
+      name: Find experts and related work
+      function: actionFindExperts
+      actionVerb: GET
+      description: |
+        For a ticket or bug: similar work, its pull requests (Teamwork Graph), ranked experts with teams,
+        and knowledge risk (one person holds the knowledge or is away) with a backup.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: A support ticket or dev bug key, e.g. HELP-12 or DEV-42
+
+    - key: get-fix-progress
+      name: Get fix progress
+      function: actionGetFixProgress
+      actionVerb: GET
+      description: |
+        Where is the fix? For a dev bug or an escalated support ticket, returns the bug status plus
+        linked pull requests, deployments and linked work from Teamwork Graph, as a plain-language stage.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: A dev bug key, or a support ticket key that was escalated
+
+    - key: report-fix-ready
+      name: Report fix ready
+      function: actionReportFixReady
+      actionVerb: UPDATE
+      description: |
+        Call after fixing a dev bug. Saves a plain-language summary of what changed; customers get it
+        when the bug moves to Done. Contacts nobody now. Returns problems to fix if the text has jargon.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The dev bug key, e.g. DEV-42
+        customerSummary:
+          title: Summary for customers
+          type: string
+          required: true
+          description: 1-2 sentences on what the customer will notice now. No code, links, issue keys or jargon.
+        prUrl:
+          title: Pull request URL
+          type: string
+          required: false
+          description: Optional https link to the pull request (shown to the team only).
+        version:
+          title: Version
+          type: string
+          required: false
+          description: Optional release version that contains the fix.
+        technicalNote:
+          title: Technical note
+          type: string
+          required: false
+          description: Optional note for the team (root cause, tests added). Never shown to customers.
+
+    - key: find-recent-changes
+      name: Find recent changes
+      function: actionFindRecentChanges
+      actionVerb: GET
+      description: |
+        What changed shortly before customers reported this? For a ticket or bug, lists likely causes:
+        similar work finished, pull requests merged, deployments and releases in the 14 days before.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: A support ticket or dev bug key, e.g. HELP-12 or DEV-42
+
+    - key: set-person-away
+      name: Mark person away
+      function: actionSetPersonAway
+      actionVerb: UPDATE
+      description: |
+        Records that a person is away (holiday, leave) until a date, so knowledge-risk warnings and
+        backup suggestions account for it. Leave "until" empty to mark them back.
+      inputs:
+        accountId:
+          title: Account id
+          type: string
+          required: true
+          description: The person's Atlassian accountId (from find-experts-and-related-work)
+        until:
+          title: Away until
+          type: string
+          required: false
+          description: Last day away, YYYY-MM-DD. Empty = back now.
+        name:
+          title: Name
+          type: string
+          required: false
+          description: The person's display name, for the record.
+
+    - key: check-regressions
+      name: Check whether fixes held
+      function: actionCheckRegressions
+      actionVerb: GET
+      description: |
+        Regression watch. With an issue key: did this bug's fix hold (watching, held, or regressed with the customer
+        reports since Done) plus earlier fixes that didn't hold. Without a key: all bugs whose fix may not have held.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Optional. A dev bug key or an escalated support ticket key. Leave empty to list all.
+
+    - key: reopen-as-regression
+      name: Reopen bug as a regression
+      function: actionReopenRegression
+      actionVerb: UPDATE
+      description: |
+        The fix didn't hold: reopens the bug, links the new matching tickets, tells those customers it is being
+        looked at again, and archives the old fix summary. Always confirm with the user first.
+      inputs:
+        bugKey:
+          title: Bug key
+          type: string
+          required: true
+          description: The dev bug key, e.g. DEV-42
+        ticketKey:
+          title: Support ticket key
+          type: string
+          required: false
+          description: Optional. A support ticket to link as another report of the problem, e.g. HELP-12
+
+  # ---------------------------------------------------------------
+  # Close the loop automatically when a bug moves to Done
+  # ---------------------------------------------------------------
+  trigger:
+    - key: bug-done-trigger
+      function: onIssueUpdated
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+
+  # Regression watch: new tickets that match a recently fixed bug, and
+  # customers replying "still broken" after the fix notice. Flag only.
+    - key: regression-new-ticket
+      function: onIssueCreated
+      events:
+        - avi:jira:created:issue
+      filter:
+        ignoreSelf: true
+    - key: regression-customer-reply
+      function: onIssueCommented
+      events:
+        - avi:jira:commented:issue
+      filter:
+        ignoreSelf: true
+
+  function:
+    - key: resolver
+      handler: index.resolver
+    - key: onIssueUpdated
+      handler: index.onIssueUpdated
+    - key: actionDraftBug
+      handler: index.actionDraftBug
+    - key: actionFindDuplicates
+      handler: index.actionFindDuplicates
+    - key: actionEscalate
+      handler: index.actionEscalate
+    - key: actionGetImpact
+      handler: index.actionGetImpact
+    - key: actionNotify
+      handler: index.actionNotify
+    - key: actionGetSupportContext
+      handler: index.actionGetSupportContext
+    - key: actionListTopBugs
+      handler: index.actionListTopBugs
+    - key: actionFindExperts
+      handler: index.actionFindExperts
+    - key: actionGetFixProgress
+      handler: index.actionGetFixProgress
+    - key: actionReportFixReady
+      handler: index.actionReportFixReady
+    - key: actionFindRecentChanges
+      handler: index.actionFindRecentChanges
+    - key: actionSetPersonAway
+      handler: index.actionSetPersonAway
+    - key: onIssueCreated
+      handler: index.onIssueCreated
+    - key: onIssueCommented
+      handler: index.onIssueCommented
+    - key: actionCheckRegressions
+      handler: index.actionCheckRegressions
+    - key: actionReopenRegression
+      handler: index.actionReopenRegression
+
+resources:
+  - key: panel
+    path: src/frontend/index.jsx
+  - key: prompts
+    path: resources/prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:servicedesk-request
+    - write:servicedesk-request
+    - storage:app
+    # Teamwork Graph (read only, always as the current user)
+    - read:graph:issue:jira
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:pull-request:external
+    - read:graph:branch:external
+    - read:graph:commit:external
+    - read:graph:deployment:external
+
+app:
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/0a81e5b9-43c9-496c-8070-b028f13f8709
