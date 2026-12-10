@@ -1,160 +1,185 @@
 # Bug Report Bridge
 
-A Forge app for Codegist 2026. It turns support tickets (Jira Service Management) into developer-ready bugs, stops duplicate bugs, and tells every affected customer when a bug is fixed.
+A Forge app for **Atlassian Codegeist 2026** that closes the loop between customers and developers:
 
-## What it does
+> **customer pain → developer-ready bug → context for the coding agent (MCP) → fix → every customer told → fix watched**
 
-| Where | What you see |
+Support tickets in Jira Service Management become clean bugs in Jira Software. Developers (and their coding agents) see exactly what customers reported. When the bug is Done, every affected customer is told automatically, in plain language. For 30 days afterwards the app watches for signs the fix didn't hold.
+
+No AI model is called by the app itself: the logic is rule-based, Rovo and your coding agent do the writing, and no ticket data leaves Atlassian.
+
+## Features
+
+### For support agents (JSM ticket panel)
+
+| Feature | What you get |
 |---|---|
-| **Support ticket** (JSM) | "Escalate to Dev" button → drafted bug (steps, expected/actual, environment, severity), duplicate matches with % confidence, "ask the customer" for missing info |
-| **Dev bug** (Jira Software) | "N customers affected" panel, list of linked tickets, priority raised automatically when many tickets link |
-| **Bug moves to Done** | Every linked ticket gets a friendly public "it's fixed" comment and moves to *Waiting for customer* |
-| **Support ticket or bug** (Teamwork Graph) | "Who knows this area": experts ranked from similar work and the pull requests they wrote or reviewed, with their teams. Related work. "Fix progress" (in review, merged, released) so support can update the customer |
-| **Knowledge risk** | "Only Kevin knows this area (77%) and he's away until 31 Dec. Backup: Jennifer", with one-click assign to the backup. Anyone can mark people away in the panel or via Rovo |
-| **What changed recently** | Likely causes: similar work finished, pull requests merged, deployments and releases in the 14 days before the first customer report, closest first |
-| **Regression watch** | For 30 days after Done, a new ticket that matches the fixed bug, or a customer replying "still broken" to the fix message, flags the bug: "The fix may not have held". One click reopens it, links the new tickets, tells those customers the team is on it, and they get the "it's fixed" message again when it's Done |
-| **Rovo chat** | `Bug Report Bridge` agent with 14 actions other agents can reuse |
-| **Your coding agent** (Claude Code, Cursor, …) | MCP tools via `rovo:mcp`: top customer bugs, full customer context for a bug, impact, duplicate check, plus a `SKILL.md` |
+| **Escalate to Dev** | One click drafts a bug: title, steps to reproduce, expected/actual, environment, severity with a reason |
+| **Duplicate check** | Open bugs that describe the same problem, with % match and "Link to DEV-12" |
+| **Fix that didn't hold** | If the ticket matches a bug fixed in the last 30 days: "This may be a fix that didn't hold" with **Link and reopen** |
+| **Ask the customer** | Missing information (browser, steps, error text) is listed, with a ready-to-send question |
+| **Who should fix it** | Experts and related work (see below). Pick one and the new bug is assigned to them |
+| **Fix progress** | After escalation: the bug's stage in plain words (Fix in review, Released, …) so support can update the customer |
 
-## Project layout
+### For developers (Jira bug panel)
 
-```
-manifest.yml                  modules: issue panel, rovo:agent, rovo:mcp, 10 actions, trigger
-resources/prompts/            Rovo agent prompt
-skills/bug-report-bridge/     SKILL.md for third-party agents using the MCP server
-src/index.js                  handler exports
-src/config.js                 settings (env variables)
-src/core/bridge.js            business logic shared by panel, actions and trigger
-src/lib/jira.js               Jira + JSM REST helpers
-src/lib/heuristics.js         rule-based drafting, duplicate scoring, summaries, expert ranking, fix stage
-src/lib/twg.js                Teamwork Graph client (curated GraphQL queries, as the user)
-src/lib/twg-queries.js        the GraphQL queries (validated against the schema in tests)
-src/lib/store.js              ticket <-> bug mapping in Forge KVS
-src/lib/adf.js                Atlassian Document Format helpers
-src/resolvers/index.js        issue panel backend
-src/actions/index.js          Rovo actions
-src/triggers/onIssueUpdated.js  "bug done → notify customers"
-src/frontend/index.jsx        UI Kit panel (support view + bug view)
-test/                         unit tests (npm test); test/fixtures/twg-schema.graphql = Teamwork Graph schema
-```
-
-## Setup
-
-1. **Log in to Forge** (needs an Atlassian API token):
-   ```bash
-   npm install -g @forge/cli@latest
-   forge login
-   ```
-2. **Register the app.** This adds `app.id` to `manifest.yml`:
-   ```bash
-   forge register
-   ```
-3. **Prepare the demo site.** You need both:
-   - a **Jira Service Management** project (e.g. key `HELP`)
-   - a **Jira Software** project for bugs, key `DEV` by default, with a `Bug` issue type
-4. **Settings (optional).** Defaults are in `src/config.js`:
-   ```bash
-   forge variables set DEV_PROJECT_KEY DEV
-   forge variables set PRIORITY_BUMP_AT 3        # 0 to disable
-   forge variables set NOTIFY_TRANSITION "waiting for customer"
-   forge variables set USE_TEAMWORK_GRAPH false  # turn off Teamwork Graph lookups
-   ```
-5. **Deploy and install:**
-   ```bash
-   forge deploy
-   forge install --product jira   # pick your demo site
-   ```
-6. While developing: `forge tunnel` for live reload, `forge logs` for errors.
-
-## AI and cost
-
-The app uses no paid AI and calls no AI model itself, so it costs nothing to run and no ticket data leaves Atlassian.
-
-- **Rule-based logic** (`src/lib/heuristics.js`): drafting, duplicate detection (TF-IDF similarity with synonym groups), customer summaries, expert ranking and fix messages. Tested against the demo tickets in `test/`.
-- **Rovo does the language work:** the Rovo agent gets the rule-based draft plus the raw ticket text, rewrites it in chat, and passes its improved title, steps and severity to `escalate-ticket`.
-- **Coding agents write the customer update:** `report-fix-ready` lets the developer's own agent (Claude Code, Cursor, ...) describe the fix in customer language, checked for jargon before it's saved.
-
-## Teamwork Graph
-
-The app reads Teamwork Graph with curated GraphQL queries (no persisted Cypher queries needed), always **as the current user**, so people only see what they're allowed to see.
-
-| Feature | How it works |
+| Feature | What you get |
 |---|---|
-| **Who knows this area** | Jira search finds similar work in the dev project (open or done). Teamwork Graph `jiraWorkItemDevelopmentArtifacts` adds each item's pull requests. People are ranked: finished similar work > PR author > open similar work > PR reviewer. `atlassianUserInTeams` adds their teams. One click assigns the bug. |
-| **Related work** | The top similar work items, with their pull requests |
-| **Knowledge risk** | How much of the evidence sits with one person (70%+ = concentrated), combined with who is marked away. Backup = the next available expert, else an available member of the top expert's team (`atlassianTeamMembers`) |
-| **What changed recently** | Related work finished (Jira), versions released (Jira), pull requests merged and deployments (`jiraWorkItemDevelopmentArtifacts`) in the 14 days before the first customer report, scored by similarity × closeness |
-| **Fix progress** | For a bug (or the bug a ticket was escalated to): `jiraWorkItemDevelopmentArtifacts` (PRs, branches, commits, deployments) and `jiraWorkItemHierarchy` (linked, blocking, parent, child) → a plain stage: Not started, In development, Fix in review, Fix merged, Being tested, Released |
+| **Customer impact** | "3 customers affected", the linked tickets, first/latest report. Priority is raised automatically when enough tickets link (default 3) |
+| **Who knows this area** | Experts ranked from similar work they finished and pull requests they wrote or reviewed, with their teams (Teamwork Graph). One-click assign |
+| **Knowledge risk** | "Only Kevin Campbell knows this area (77% of the evidence) and they are away until 2026-12-31. Backup: Jennifer Evans." with **Assign to backup**. Anyone can **Mark away** a person with a date |
+| **What changed recently** | Likely causes in the 14 days before the first customer report: similar work finished, versions released, pull requests merged, deployments. Closest and most similar first, shown as leads, not proof |
+| **What we'll tell customers** | The plain-language fix summary (usually written by a coding agent), checked for jargon, editable before Done |
+| **Regression watch** | After Done: "Watching the fix: no new reports in 3 days", "Fix held", or "Fix may not have held" with the customer reports, **Reopen bug and tell these customers** and **Not related** |
 
-Notes:
-- Teamwork Graph is in Preview. Every lookup is best effort; if it fails, the panel and agent still work with Jira data and say so (`teamworkGraph.note`).
-- Scopes: `read:graph:issue:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`, `read:graph:pull-request:external`, `read:graph:branch:external`, `read:graph:commit:external`, `read:graph:deployment:external`. A missing scope returns empty results, not an error.
-- Installing apps with Teamwork Graph scopes needs an organization admin.
-- Pull requests and deployments only appear if the site has a connected dev tool (Bitbucket, GitHub, GitLab, CI/CD).
-- Turn it off with `forge variables set -e <env> USE_TEAMWORK_GRAPH false`.
+### Automatic
 
-## MCP server (rovo:mcp)
+| When | What happens |
+|---|---|
+| **Bug moves to Done** | Every linked ticket gets a friendly public comment ("good news: … has been fixed in version 2.4.1. What changed: …") and moves to *Waiting for customer*. The regression watch starts |
+| **New support ticket** | Compared with bugs fixed in the last 30 days. A 60%+ match is flagged on the bug, with an agent-only note on the ticket |
+| **Customer replies after the fix notice** | "Still getting a blank page", "same error", "didn't help" → flagged on the bug. A plain "thanks, works now" is not |
+| **Bug reopened as a regression** | New tickets are linked, those customers are told the team is on it, the old fix summary is archived, and they get "thanks for your patience: … is now fixed properly" when it's Done again |
 
-The app exposes 9 tools. All but one are read-only. `report-fix-ready` only saves a summary on the bug; escalating and notifying customers are deliberately not exposed to external agents.
+Nothing is reopened or reassigned without a person clicking (or confirming in Rovo).
+
+### Rovo agent
+
+The **Bug Report Bridge** agent has 14 actions that other Rovo agents can reuse:
+
+| Action | Type |
+|---|---|
+| `draft-bug-from-ticket`, `find-duplicate-bugs`, `escalate-ticket` | Triage and escalation (escalate asks for confirmation) |
+| `get-bug-customer-impact`, `get-support-context`, `list-top-customer-bugs` | Customer impact and context |
+| `notify-affected-customers` | Tell customers a bug is fixed (confirmation required) |
+| `find-experts-and-related-work`, `set-person-away` | Experts, knowledge risk, availability |
+| `find-recent-changes`, `get-fix-progress` | Likely causes, where the fix is |
+| `report-fix-ready` | Save the customer-facing fix summary |
+| `check-regressions`, `reopen-as-regression` | Did the fix hold? Reopen if not (confirmation required) |
+
+Conversation starters include *"Escalate this ticket to the dev team"*, *"Who should fix this?"*, *"What changed recently that could have caused this?"* and *"Which fixes didn't hold?"*.
+
+### MCP server for coding agents (`rovo:mcp`)
+
+9 tools for Claude Code, Cursor and other MCP clients, plus a [`SKILL.md`](skills/bug-report-bridge/SKILL.md) that tells the agent when to use them. All are read-only except `report-fix-ready`, which only saves a summary on the bug. Escalating, notifying and reopening are deliberately not exposed to external agents.
 
 | Tool | Returns |
 |---|---|
 | `list-top-customer-bugs` | Open bugs ranked by linked support tickets / customers |
-| `get-support-context` | Linked ticket text + summary: symptoms, environments, repro steps, error messages |
+| `get-support-context` | Linked ticket text + summary: symptoms, environments, repro steps, exact error messages, and `previousFixes` (earlier fixes that didn't hold, and why) |
 | `get-bug-customer-impact` | Ticket count, customer count, first/latest report |
 | `find-duplicate-bugs` | Open bugs matching a support ticket, with confidence |
-| `find-experts-and-related-work` | Similar work, its pull requests, ranked experts and their teams (Teamwork Graph) |
-| `get-fix-progress` | PRs, deployments, linked work and a plain fix stage (Teamwork Graph) |
-| `find-recent-changes` | Likely causes: related work, PRs, deployments and releases just before the first customer report |
-| `check-regressions` | Did the fix hold? Watching / held / regressed with what customers said after Done; without a key, every bug whose fix may not have held |
-| `report-fix-ready` | The coding agent says what it fixed, in customer language. Saved on the bug (plus a visible Jira comment), editable in the panel, and used in the "it's fixed" message when the bug is Done. Text with code, links, issue keys or jargon is sent back with reasons to rewrite |
+| `find-experts-and-related-work` | Similar work, its pull requests, ranked experts, teams and knowledge risk |
+| `find-recent-changes` | Likely causes just before the first customer report |
+| `get-fix-progress` | PRs, deployments, linked work and a plain fix stage |
+| `check-regressions` | Watching / held / regressed, with what customers said after Done; without a key, every bug whose fix may not have held |
+| `report-fix-ready` | The agent describes the fix in customer language. Text with code, links, issue keys or jargon is sent back with reasons to rewrite |
 
-Tools appear automatically in **Rovo Studio**. To use them from an external client (Preview):
+**Demo, in Claude Code:** *"Which bug hurts customers most? Fix it."*
+1. `list-top-customer-bugs` → the PDF bug, 3 customers.
+2. `get-support-context` → the exact error customers saw; the agent finds it in the code.
+3. `find-recent-changes` → top suspect: version 2.4.0 with the PDF library upgrade, released the day of the first report.
+4. The agent fixes it, then `report-fix-ready` → "Large monthly reports now export to PDF in a few seconds instead of showing a blank page."
+5. Move the bug to Done in Jira → all 3 customers get a message with that sentence.
+6. A customer replies "still timing out" → the bug shows "Fix may not have held". After reopening, `get-support-context` returns `previousFixes`, so the next fix covers what the first one missed.
 
-1. A site/org admin enables it: **Atlassian Administration → Apps → Sites → your site → Connected apps → Bug Report Bridge**, turn on external MCP exposure and the tools.
-2. Take the UUID from `app.id` in `manifest.yml` (the part after `ari:cloud:ecosystem::app/`).
-3. Add the server to your client:
+## How it works
+
+### Rule-based, no AI cost
+
+`src/lib/heuristics.js` holds all the logic as pure, unit-tested functions:
+- bug drafting (environment, error messages, steps, severity)
+- duplicate detection (TF-IDF similarity with synonym groups and title coverage)
+- customer report summaries
+- expert ranking and knowledge risk
+- recent-change scoring and fix stages
+- the jargon check for customer summaries
+- the "still broken" reply classifier and regression watch
+
+The language work is done by **Rovo** (it rewrites the draft before escalating) and by the developer's **coding agent** (it writes the customer summary).
+
+### Teamwork Graph (Preview)
+
+Curated GraphQL queries via `requestTeamworkGraph`, always **as the current user**, so people only see what they're allowed to see.
+
+| Feature | Queries |
+|---|---|
+| Experts and related work | Jira search for similar work, `jiraWorkItemDevelopmentArtifacts` for its pull requests, `atlassianUserInTeams` for teams. Ranking: finished similar work > PR author > open similar work > PR reviewer |
+| Knowledge risk backup | The next available expert, else an available member of the top expert's team (`atlassianTeamMembers`) |
+| What changed recently | Finished work and released versions (Jira), merged PRs and deployments (`jiraWorkItemDevelopmentArtifacts`) |
+| Fix progress | `jiraWorkItemDevelopmentArtifacts` and `jiraWorkItemHierarchy` → Not started, In development, Fix in review, Fix merged, Being tested, Released |
+
+Every lookup is best effort: if Teamwork Graph fails, the panel and agent fall back to Jira data and say so. Pull requests and deployments only appear if the site has a connected dev tool (Bitbucket, GitHub, GitLab, CI/CD). Installing an app with Teamwork Graph scopes needs an organization admin.
+
+### Storage
+
+Forge KVS holds the ticket ↔ bug links, the fix report, regression signals, earlier fixes and away dates. Customer contact details are never returned by any action or tool.
+
+## Project layout
+
+```
+manifest.yml                     issue panel, rovo:agent, rovo:mcp, 14 actions, 3 triggers
+resources/prompts/               Rovo agent prompt
+skills/bug-report-bridge/        SKILL.md for coding agents using the MCP server
+src/index.js                     handler exports
+src/config.js                    settings (Forge environment variables)
+src/core/bridge.js               business logic shared by panel, actions and triggers
+src/lib/heuristics.js            rule-based logic (pure, unit tested)
+src/lib/jira.js                  Jira + JSM REST helpers
+src/lib/twg.js, twg-queries.js   Teamwork Graph client and queries
+src/lib/store.js                 Forge KVS storage
+src/lib/adf.js                   Atlassian Document Format helpers
+src/resolvers/index.js           issue panel backend
+src/actions/index.js             Rovo actions
+src/triggers/onIssueUpdated.js   bug Done → start the watch, notify customers
+src/triggers/regressionWatch.js  new ticket / customer reply → regression check
+src/frontend/index.jsx           UI Kit panel (support view + bug view)
+test/                            unit tests; fixtures/twg-schema.graphql validates the queries
+```
+
+## Setup
+
+1. **Install the Forge CLI and log in** (needs an Atlassian API token):
+   ```bash
+   npm install -g @forge/cli@latest
+   forge login
+   npm install
+   ```
+2. **Register the app** (writes `app.id` into `manifest.yml`): `forge register`
+3. **Prepare a site** with a **Jira Service Management** project for tickets and a **Jira Software** project for bugs (with a `Bug` issue type).
+4. **Settings** (optional, defaults in `src/config.js`):
+   ```bash
+   forge variables set DEV_PROJECT_KEY DEV                  # dev project key
+   forge variables set PRIORITY_BUMP_AT 3                   # 0 disables the priority bump
+   forge variables set PRIORITY_BUMP_TO High
+   forge variables set NOTIFY_TRANSITION "waiting for customer"
+   forge variables set DUPLICATE_THRESHOLD 0.6
+   forge variables set REGRESSION_WINDOW_DAYS 30
+   forge variables set REGRESSION_THRESHOLD 0.6
+   forge variables set USE_TEAMWORK_GRAPH false             # turn off Teamwork Graph
+   ```
+5. **Deploy and install:**
+   ```bash
+   forge deploy
+   forge install --product jira
+   ```
+6. **Tests:** `npm test` (38 tests). While developing: `forge tunnel` and `forge logs`.
+
+### Connect a coding agent
+
+1. A site or org admin enables it: **Atlassian Administration → Apps → Sites → your site → Connected apps → Bug Report Bridge**, then turns on external MCP access and the tools.
+2. Take the UUID from `app.id` in `manifest.yml` (after `ari:cloud:ecosystem::app/`).
+3. Add the server:
    - **Claude Code:** `claude mcp add --transport http bug-report-bridge https://mcp.atlassian.com/forge/<appId>`
    - **Cursor** (`.cursor/mcp.json`): `{ "mcpServers": { "bug-report-bridge": { "url": "https://mcp.atlassian.com/forge/<appId>" } } }`
 4. The first call opens an OAuth consent screen. Pick the site where the app is installed. Calls run with your own Jira permissions.
-5. Optional: copy `skills/bug-report-bridge/` into your agent's skills folder (e.g. `~/.claude/skills/`) so it knows when and how to use the tools.
+5. Optional: copy `skills/bug-report-bridge/` into your agent's skills folder (e.g. `~/.claude/skills/`).
 
-**MCP demo (the full loop):** in Claude Code, ask *"Which bug hurts customers most? Fix it."*
-1. `list-top-customer-bugs` → the PDF bug, 3 customers.
-2. `get-support-context` → the exact error customers saw; the agent finds it in the code and fixes it.
-3. `report-fix-ready` → "Large monthly reports now export to PDF in a few seconds instead of showing a blank page."
-4. Move the bug to Done in Jira → all 3 customers get a message that includes that sentence.
-5. A customer replies "still getting a blank page" → the bug shows "Fix may not have held". Reopen it; the next time the agent
-   calls `get-support-context` it gets `previousFixes`: what the first fix changed and why it was reopened.
+## Demo walkthrough
 
-## Regression watch
-
-| Signal | How it is detected |
-|---|---|
-| New ticket matches a fixed bug | Trigger `avi:jira:created:issue`: the new JSM ticket is compared (same text matching as duplicates) with bugs resolved in the last 30 days. A match of 60%+ is flagged on the bug, and an agent-only note goes on the ticket |
-| Customer says it's still broken | Trigger `avi:jira:commented:issue`: a public reply from the ticket's reporter after the fix notice is checked with rules ("still", "again", "same error", "didn't help", or a problem word without thanks) |
-
-Nothing is reopened automatically. In the bug panel: **Reopen bug and tell these customers** or **Not related**. In the ticket panel: **Link and reopen**. Reopening moves the bug out of Done, archives the old fix summary into `previousFixes`, and puts those customers back in the "waiting for fix" list. Settings: `REGRESSION_WINDOW_DAYS` (30), `REGRESSION_THRESHOLD` (0.6).
-
-## Demo seed data
-
-Create these JSM tickets so the duplicate check has something to find:
-
-- `HELP`: "Export to PDF crashes": *"When I click Export > PDF on the monthly report the page goes white. Chrome 130 on Windows 11."*
-- `HELP`: "Can't download report as PDF": *"PDF export spins forever then shows 'Something went wrong'."*
-- `HELP`: "PDF button broken": *"Pressing PDF does nothing on Safari."*
-- `HELP`: "How do I change my password?" (not a bug, for contrast)
-- A few unrelated open bugs in `DEV` (e.g. "Login page slow", "Dark mode colors wrong")
-
-Demo flow: escalate ticket 1 → new bug. Escalate tickets 2 and 3 → the duplicate is found and linked. Open the bug → "3 customers affected", priority raised. Move the bug to Done → all 3 tickets get a fix message.
-
-## Things to check on first deploy
-
-- **Rovo action context:** the docs show the issue context both inside `payload` and as a second argument. `src/actions/index.js` handles both. Check `forge logs` if the agent can't find "this ticket".
-- **Trigger changelog:** `onIssueUpdated` falls back to reading the issue status if the changelog shape is different from what it expects.
-- **Public comments** use the JSM API `/rest/servicedeskapi/request/{key}/comment`, posted as the app.
-
-## Stretch ideas
-
-- Show the fix PR from Bitbucket on the support ticket
-- Weekly Confluence report: top bugs by support load
+1. **Escalate:** open a PDF export support ticket, click **Escalate to Dev**, review the draft, see the experts, the knowledge-risk banner and "What changed recently" (top suspect: the PDF library upgrade released the same day). Create the bug.
+2. **Duplicates:** escalate two more PDF tickets. Each is matched to the bug and linked. The bug shows "3 customers affected" and its priority is raised.
+3. **Knowledge risk:** mark the top expert away. The banner turns red and suggests a backup; assign the bug to them.
+4. **Fix:** a coding agent reads the customer context over MCP, fixes the bug and calls `report-fix-ready`.
+5. **Done:** move the bug to Done. All three customers get the fix message with the agent's summary.
+6. **Regression:** a customer replies "still timing out", or a new matching ticket arrives. The bug shows "Fix may not have held". Click **Reopen bug and tell these customers**.
