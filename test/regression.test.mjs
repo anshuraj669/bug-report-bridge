@@ -76,3 +76,21 @@ test('customer messages for a regression', () => {
   const msg = fixMessageTemplate({ fixVersions: [] }, { summary: 'PDF export fails', reporterName: 'Mitch Davis', reportedAgainAt: '2026-12-10' });
   assert.match(msg, /^Hi Mitch, thanks for your patience: the problem you reported \("PDF export fails"\) is now fixed properly\. /);
 });
+
+test('a different symptom in the same feature is not called a regression', async () => {
+  const { rankDuplicatesByText } = await import('../src/lib/heuristics.js');
+  const { config } = await import('../src/config.js');
+  const fixed = [
+    { key: 'PLAT-2', summary: 'PDF export times out for large reports', description: 'Exporting reports with more than 500 rows to PDF spins and then fails with a timeout.' },
+    { key: 'PLAT-1', summary: 'Upgrade PDF export library to v5', description: 'Replace the old PDF renderer used by report exports. The v4 library crashes on large monthly reports in Chrome.' },
+  ];
+  const score = (summary, description) => rankDuplicatesByText({ summary, description }, fixed, 0).find((r) => r.key === 'PLAT-2').confidence;
+  // same symptom, written differently ("timing out", "times out")
+  assert.ok(score('Large report PDF export is timing out again', 'Exporting our big quarterly report to PDF times out again after about a minute.') >= config.regressionThreshold);
+  // same feature, different symptom: crashes / errors
+  for (const [s, d] of [
+    ['Monthly report crashes when I export it to PDF', 'When I click Export to PDF on the monthly sales report the page shows an error and nothing downloads.'],
+    ['Cannot download my report as a PDF', 'Download as PDF on the monthly report fails with an error. I tried Firefox and Edge, same result.'],
+    ['PDF export button on reports not working', 'Pressing Export to PDF on the monthly report does nothing for a while and then shows an error.'],
+  ]) assert.ok(score(s, d) < config.regressionThreshold, s);
+});

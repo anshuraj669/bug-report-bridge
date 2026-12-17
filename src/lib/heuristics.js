@@ -189,6 +189,7 @@ export function tokenize(text) {
   return String(text || '')
     .toLowerCase()
     .replace(/\b[a-z][a-z0-9_]+-\d+\b/g, ' ') // issue keys
+    .replace(/\b(time|times|timed|timing)[\s-]+out\b/g, ' timeout ') // "times out" is a symptom, not two filler words
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length > 1 && !STOPWORDS.has(w) && !/^\d+$/.test(w))
@@ -313,24 +314,65 @@ export function summariseReportsFromText(tickets) {
   };
 }
 
-export function fixMessageTemplate(bug, ticket, fixReport = null) {
-  const name = ticket.reporterName ? ticket.reporterName.split(' ')[0] : 'there';
+/* Customer message templates. Admins can edit them; placeholders are filled in here. */
+
+export const DEFAULT_TEMPLATES = Object.freeze({
+  fixed:
+    'Hi {name}, good news: the problem you reported ("{summary}") has been fixed{version}. {whatChanged} ' +
+    "Please refresh the page or restart the app and try again. If you still see the problem, just reply here and we'll look into it straight away.",
+  fixedAgain:
+    'Hi {name}, thanks for your patience: the problem you reported ("{summary}") is now fixed properly{version}. {whatChanged} ' +
+    "Please refresh the page or restart the app and try again. If you still see the problem, just reply here and we'll look into it straight away.",
+  started:
+    'Hi {name}, a quick update: a developer has started working on the problem you reported ("{summary}"). ' +
+    "We'll let you know here as soon as it's fixed. There's nothing you need to do.",
+  fixReady:
+    'Hi {name}, good progress: a fix for the problem you reported ("{summary}") has been made and is now being checked before it\'s released. ' +
+    "We'll let you know here as soon as it's available.",
+  reopened:
+    'Hi {name}, thank you for letting us know, and sorry the problem is back. ' +
+    "We've reopened it with our development team and will update you here as soon as it's properly fixed.",
+});
+
+export const TEMPLATE_PLACEHOLDERS = {
+  fixed: ['name', 'summary', 'version', 'whatChanged'],
+  fixedAgain: ['name', 'summary', 'version', 'whatChanged'],
+  started: ['name', 'summary'],
+  fixReady: ['name', 'summary'],
+  reopened: ['name', 'summary'],
+};
+
+/** Fill {placeholders}; unknown ones are left as typed so admins notice. Tidies spaces left by empty values. */
+export function renderTemplate(template, vars) {
+  return String(template)
+    .replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? '') : m))
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([.,!?])/g, '$1')
+    .trim();
+}
+
+/** Placeholders in a template that the message type doesn't support. */
+export function unknownPlaceholders(kind, template) {
+  const allowed = TEMPLATE_PLACEHOLDERS[kind] || [];
+  return [...new Set([...String(template).matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].filter((k) => !allowed.includes(k));
+}
+
+const pick = (templates, kind) => templates?.[kind] || DEFAULT_TEMPLATES[kind];
+const firstName = (ticket) => (ticket.reporterName ? ticket.reporterName.split(' ')[0] : 'there');
+
+export function fixMessageTemplate(bug, ticket, fixReport = null, templates = null) {
   const versionList = fixReport?.version ? [fixReport.version] : bug.fixVersions || [];
-  const version = versionList.length ? ` in version ${versionList.join(', ')}` : '';
-  let what = '';
+  let whatChanged = '';
   if (fixReport?.customerSummary) {
     const s = fixReport.customerSummary.trim();
-    what = `What changed: ${s}${/[.!?]$/.test(s) ? '' : '.'} `;
+    whatChanged = `What changed: ${s}${/[.!?]$/.test(s) ? '' : '.'}`;
   }
-  const opening = ticket.reportedAgainAt
-    ? `Hi ${name}, thanks for your patience: the problem you reported ("${ticket.summary}") is now fixed properly${version}. `
-    : `Hi ${name}, good news: the problem you reported ("${ticket.summary}") has been fixed${version}. `;
-  return (
-    opening +
-    what +
-    `Please refresh the page or restart the app and try again. ` +
-    `If you still see the problem, just reply here and we'll look into it straight away.`
-  );
+  return renderTemplate(pick(templates, ticket.reportedAgainAt ? 'fixedAgain' : 'fixed'), {
+    name: firstName(ticket),
+    summary: ticket.summary,
+    version: versionList.length ? ` in version ${versionList.join(', ')}` : '',
+    whatChanged,
+  });
 }
 
 /**
@@ -677,10 +719,108 @@ export function regressionWatch({ statusCategory, fixedAt, signals = [], windowD
 }
 
 /** Public reply to a customer whose problem came back, posted when the bug is reopened. */
-export function regressionAckMessage(ticket) {
-  const name = ticket.reporterName ? ticket.reporterName.split(' ')[0] : 'there';
-  return (
-    `Hi ${name}, thank you for letting us know, and sorry the problem is back. ` +
-    `We've reopened it with our development team and will update you here as soon as it's properly fixed.`
-  );
+export function regressionAckMessage(ticket, templates = null) {
+  return renderTemplate(pick(templates, 'reopened'), { name: firstName(ticket), summary: ticket.summary });
+}
+
+/* ------------------------------------------------------------------ */
+/* Progress updates to waiting customers                               */
+/* ------------------------------------------------------------------ */
+
+// Milestones customers hear about before "it's fixed". Each is sent at most once per ticket.
+export const MILESTONES = { started: 1, 'fix-ready': 2 };
+const TESTING_STATUS = /review|test|qa|verif|staging|ready for release|ready to deploy/i;
+
+/**
+ * Which customer milestone has the bug reached? Uses only Jira data, so it works in triggers.
+ * Returns 'started' | 'fix-ready' | null (not started, or Done: Done has its own message).
+ */
+export function progressMilestone({ statusName, statusCategory, hasFixReport = false }) {
+  if (statusCategory === 'done') return null;
+  if (hasFixReport || TESTING_STATUS.test(String(statusName || ''))) return 'fix-ready';
+  if (statusCategory === 'indeterminate') return 'started';
+  return null;
+}
+
+/** Should this ticket get the milestone update? Only forward, and never after it was told it's fixed. */
+export function shouldSendUpdate(ticket, milestone) {
+  if (!milestone || ticket.notifiedAt) return false;
+  return (MILESTONES[milestone] || 0) > (MILESTONES[ticket.lastUpdate] || 0);
+}
+
+/** Plain-language progress update. Never promises a date. */
+export function progressMessage(milestone, ticket, templates = null) {
+  return renderTemplate(pick(templates, milestone === 'started' ? 'started' : 'fixReady'), {
+    name: firstName(ticket),
+    summary: ticket.summary,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Customer-pain dashboard                                             */
+/* ------------------------------------------------------------------ */
+
+const PRIORITY_WEIGHT = { highest: 1.5, critical: 1.5, blocker: 1.5, high: 1.25, medium: 1, low: 0.8, lowest: 0.7 };
+
+/**
+ * How much is this bug hurting customers right now? Customers still waiting count most,
+ * weighted by how long they've waited (diminishing) and priority; a regression doubles it.
+ */
+export function painScore({ customersWaiting = 0, waitingDays = 0, priority = '', regressed = false }) {
+  if (!customersWaiting) return 0;
+  const wait = 1 + Math.log2(1 + Math.max(0, waitingDays)) / 2; // 0d → 1, 3d → 2, 15d → 3
+  const p = PRIORITY_WEIGHT[String(priority).toLowerCase()] ?? 1;
+  return Math.round(customersWaiting * wait * p * (regressed ? 2 : 1) * 10) / 10;
+}
+
+/** Whole days between an ISO date and now. */
+export function daysSince(iso, now = new Date()) {
+  if (!iso) return 0;
+  return Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / DAY));
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Customer portal: fix status the customer can see                    */
+/* ------------------------------------------------------------------ */
+
+export const PORTAL_STEPS = ['Reported', 'With developers', 'Being worked on', 'Being checked', 'Fixed'];
+
+/**
+ * What the customer sees on their request in the help center. Customer-safe only:
+ * no issue keys, no developer names, no dates promised.
+ * ticket: the ticket entry in the bug record (or null if not escalated).
+ */
+export function portalStatus({ ticket, bugStatusCategory, fixSummary = null, othersAffected = 0 }) {
+  if (!ticket) return null;
+  let step;
+  let message;
+  if (ticket.notifiedAt) {
+    step = 4;
+    message = 'This problem has been fixed. If you still see it, reply on this request and we will look at it straight away.';
+  } else if (ticket.reportedAgainAt) {
+    step = 2;
+    message = 'Thanks for telling us the problem came back. Our developers are working on it again.';
+  } else if (ticket.lastUpdate === 'fix-ready') {
+    step = 3;
+    message = 'A fix has been made and is being checked before it is released.';
+  } else if (ticket.lastUpdate === 'started' || bugStatusCategory === 'indeterminate') {
+    step = 2;
+    message = 'A developer is working on this problem.';
+  } else {
+    step = 1;
+    message = 'Our support team passed this problem to the developers. It is waiting to be picked up.';
+  }
+  return {
+    step,
+    stage: PORTAL_STEPS[step],
+    steps: PORTAL_STEPS,
+    message,
+    othersAffected:
+      othersAffected > 0
+        ? `You're not the only one: ${othersAffected} other customer${othersAffected === 1 ? ' has' : 's have'} reported this, so it has extra attention.`
+        : null,
+    whatChanged: step === 4 && fixSummary ? fixSummary : null,
+    updatedAt: ticket.notifiedAt || ticket.lastUpdateAt || ticket.linkedAt || null,
+  };
 }

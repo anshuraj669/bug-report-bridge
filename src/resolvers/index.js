@@ -3,6 +3,7 @@
 
 import Resolver from '@forge/resolver';
 import * as bridge from '../core/bridge';
+import { loadSettings } from '../lib/settings';
 
 const resolver = new Resolver();
 
@@ -11,6 +12,7 @@ const issueKeyOf = (req) => req.context?.extension?.issue?.key;
 function wrap(fn) {
   return async (req) => {
     try {
+      await loadSettings();
       return { ok: true, data: await fn(req) };
     } catch (e) {
       console.error(e);
@@ -76,6 +78,9 @@ resolver.define(
   'dismissRegression',
   wrap((req) => bridge.dismissRegression(issueKeyOf(req), String(req.payload.ticketKey).trim().toUpperCase()))
 );
+
+// Customer-pain dashboard (project page)
+resolver.define('getDashboard', wrap((req) => bridge.getDashboard({ projectKey: req.context?.extension?.project?.key })));
 
 resolver.define('notifyNow', wrap((req) => bridge.notifyAffectedCustomers(issueKeyOf(req))));
 

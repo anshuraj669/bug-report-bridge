@@ -72,6 +72,36 @@ export async function searchOpenBugs(projectKey, issueType, max, as = 'app') {
   }));
 }
 
+/** Status, priority and assignee for many issues at once (dashboard). Missing or hidden keys are skipped. */
+export async function searchByKeys(keys, as = 'user') {
+  const safe = keys.filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/.test(k));
+  const out = [];
+  for (let i = 0; i < safe.length; i += 100) {
+    const batch = safe.slice(i, i + 100);
+    const data = await call(as, route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      body: JSON.stringify({
+        jql: `key in (${batch.join(',')})`,
+        maxResults: 100,
+        fields: ['summary', 'status', 'priority', 'assignee', 'resolutiondate', 'created'],
+      }),
+    });
+    for (const i2 of data?.issues || []) {
+      out.push({
+        key: i2.key,
+        summary: i2.fields.summary,
+        statusName: i2.fields.status?.name,
+        statusCategory: i2.fields.status?.statusCategory?.key,
+        priority: i2.fields.priority?.name,
+        assignee: i2.fields.assignee ? { name: i2.fields.assignee.displayName, accountId: i2.fields.assignee.accountId } : null,
+        resolvedAt: i2.fields.resolutiondate || null,
+        created: i2.fields.created,
+      });
+    }
+  }
+  return out;
+}
+
 /** Bugs in the dev project resolved in the last `days` days (regression watch). */
 export async function searchRecentlyFixedBugs(projectKey, issueType, days, max, as = 'app') {
   const d = Math.max(1, Math.min(365, parseInt(days, 10) || 30));

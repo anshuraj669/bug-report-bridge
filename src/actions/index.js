@@ -3,6 +3,7 @@
 
 import * as bridge from '../core/bridge';
 import { getIssue } from '../lib/jira';
+import { loadSettings } from '../lib/settings';
 
 const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 
@@ -23,6 +24,7 @@ function keyFrom(payload, ctx, field) {
 
 async function run(fn) {
   try {
+    await loadSettings();
     return await fn();
   } catch (e) {
     console.error(e);
@@ -166,3 +168,6 @@ export const actionReopenRegression = (payload, ctx) =>
       reopenedBy: ctx?.principal?.accountId || payload?.context?.principal?.accountId || null,
     })
   );
+
+// Customer-pain dashboard data: what to fix next, regressions, fixes under watch.
+export const actionGetCustomerPain = () => run(() => bridge.getDashboard());

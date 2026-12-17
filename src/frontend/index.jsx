@@ -736,7 +736,11 @@ function BugView({ state, reload }) {
             <Strong>{t.key}</Strong>
             <Text>{t.reporterName || 'Customer'}</Text>
             <Text>{t.summary}</Text>
-            {t.notifiedAt ? <Lozenge appearance="success">Notified</Lozenge> : <Lozenge>Waiting for fix</Lozenge>}
+            {t.notifiedAt ? (
+              <Lozenge appearance="success">Notified</Lozenge>
+            ) : (
+              <Lozenge>{t.lastUpdate === 'fix-ready' ? 'Told: fix being checked' : t.lastUpdate === 'started' ? 'Told: work started' : 'Waiting for fix'}</Lozenge>
+            )}
           </Inline>
         ))}
       </Stack>

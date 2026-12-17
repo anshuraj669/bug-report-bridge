@@ -19,6 +19,7 @@ The Bug Report Bridge MCP server connects Jira bugs to the customer support tick
 | `find-recent-changes` | Likely causes: similar work finished, pull requests merged, deployments and releases just before customers first reported the problem |
 | `report-fix-ready` | After you fix a bug: save a plain-language summary that customers get when the bug is Done. Contacts nobody now |
 | `check-regressions` | Did a fix hold? With a bug key: watching / held / regressed, with what customers said after the fix and earlier fixes that didn't hold. Without a key: every bug whose fix may not have held |
+| `get-customer-pain` | What to fix next: open bugs ranked by customers still waiting, days waited, priority and regressions, with owner; plus fixes that didn't hold |
 | `get-fix-progress` | Where the fix is: linked pull requests, deployments, linked work and a plain stage ("Fix in review", "Released"). From Teamwork Graph |
 
 ## Workflows
@@ -45,9 +46,9 @@ The Bug Report Bridge MCP server connects Jira bugs to the customer support tick
 7. Do not paste raw ticket text into code, commits or PRs. It is customer data.
 
 ### Choosing what to work on
-1. Call `list-top-customer-bugs` (default 10).
-2. Present them ranked by `customerCount`, with status and priority.
-3. Suggest the top one or two, with the customer impact as the reason.
+1. Call `get-customer-pain`. `fixNext` is already ranked by `pain` (customers waiting × time waited × priority, doubled for regressions).
+2. Present the top few with customers waiting, days waited, status and owner. Flag `regressed` bugs first.
+3. Suggest the top one, with the customer impact as the reason. (`list-top-customer-bugs` is a simpler count-only ranking.)
 
 ### After a fix ships
 - Call `check-regressions` with the bug key to see whether customers reported the problem again since it was marked Done.

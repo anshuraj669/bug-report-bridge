@@ -3,12 +3,15 @@
 //  - the customer replying "still broken" after we told them it was fixed
 // Both only flag; reopening is a human decision (panel or Rovo agent).
 
-import { config } from '../config';
+import { isDevProject, projectOf } from '../config';
+import { loadSettings } from '../lib/settings';
 import { checkNewTicket, checkCustomerReply } from '../core/bridge';
 
 export async function onIssueCreated(event) {
   const key = event?.issue?.key;
-  if (!key || key.startsWith(`${config.devProjectKey}-`)) return;
+  if (!key) return;
+  await loadSettings();
+  if (isDevProject(projectOf(key))) return;
   try {
     const r = await checkNewTicket(key);
     if (r.flagged) console.log(`Regression watch: ${key} matches fixed bug ${r.bugKey} (${r.confidence})`);
@@ -20,7 +23,9 @@ export async function onIssueCreated(event) {
 export async function onIssueCommented(event) {
   const key = event?.issue?.key;
   const commentId = event?.comment?.id;
-  if (!key || !commentId || key.startsWith(`${config.devProjectKey}-`)) return;
+  if (!key || !commentId) return;
+  await loadSettings();
+  if (isDevProject(projectOf(key))) return;
   try {
     const r = await checkCustomerReply(key, commentId);
     if (r.flagged) console.log(`Regression watch: customer on ${key} says ${r.bugKey} is still broken`);

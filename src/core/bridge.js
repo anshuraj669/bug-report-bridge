@@ -1,6 +1,6 @@
 // Core business logic, shared by the issue panel (resolvers), Rovo actions and the trigger.
 
-import { config } from '../config';
+import { config, devProjectFor, isDevProject, devProjects, projectOf } from '../config';
 import * as jira from '../lib/jira';
 import * as store from '../lib/store';
 import * as twg from '../lib/twg';
@@ -20,6 +20,12 @@ import {
   classifyCustomerReply,
   regressionWatch,
   regressionAckMessage,
+  progressMilestone,
+  shouldSendUpdate,
+  progressMessage,
+  painScore,
+  daysSince,
+  portalStatus,
 } from '../lib/heuristics';
 
 /** Which view should the panel show for this issue? */
@@ -45,11 +51,11 @@ export async function getPanelState(issueKey, as = 'user') {
     return { mode: 'support', issue, link, bug, regression };
   }
 
-  if (issue.projectKey === config.devProjectKey) {
+  if (isDevProject(issue.projectKey)) {
     return { mode: 'bug', issue, impact: await getImpact(issueKey) };
   }
 
-  return { mode: 'none', issue, devProjectKey: config.devProjectKey };
+  return { mode: 'none', issue, devProjectKey: devProjects().join(', ') };
 }
 
 /** Rule-based draft and/or duplicate candidates for a support ticket. */
@@ -61,11 +67,11 @@ export async function analyseTicket(ticketKey, as = 'user', { draft = true, dupl
     : Promise.resolve({ comments: [], draft: null });
   const dupP = duplicates
     ? jira
-        .searchOpenBugs(config.devProjectKey, config.bugIssueType, config.maxDuplicateCandidates, as)
+        .searchOpenBugs(devProjectFor(ticket.projectKey), config.bugIssueType, config.maxDuplicateCandidates, as)
         .then((candidates) => rankDuplicatesByText(ticket, candidates))
     : Promise.resolve([]);
 
-  const fixedP = duplicates ? findRecentlyFixedMatches(ticket, as).catch(() => []) : Promise.resolve([]);
+  const fixedP = duplicates && config.regressionWatch ? findRecentlyFixedMatches(ticket, as).catch(() => []) : Promise.resolve([]);
 
   const [draftResult, dupResult, recentlyFixed] = await Promise.all([draftP, dupP, fixedP]);
   return {
@@ -82,7 +88,7 @@ export async function createBugFromDraft(ticketKey, draft, as = 'user') {
   const ticket = await jira.getIssue(ticketKey, as);
   const created = await jira.createIssue(
     {
-      project: { key: config.devProjectKey },
+      project: { key: devProjectFor(ticket.projectKey) },
       issuetype: { name: config.bugIssueType },
       summary: draft.title,
       description: buildBugDescription(draft, ticket),
@@ -107,8 +113,8 @@ export async function createBugFromDraft(ticketKey, draft, as = 'user') {
 export async function linkTicketToBug(ticketKey, bugKey, as = 'user', ticketIn = null) {
   const ticket = ticketIn || (await jira.getIssue(ticketKey, as));
   const bug = await jira.getIssue(bugKey, as); // also validates the bug exists / is visible
-  if (bug.projectKey !== config.devProjectKey) {
-    throw new Error(`${bugKey} is not in the dev project ${config.devProjectKey}`);
+  if (!isDevProject(bug.projectKey)) {
+    throw new Error(`${bugKey} is not in a dev project (${devProjects().join(', ')})`);
   }
 
   await jira.linkIssues(ticketKey, bugKey, as);
@@ -267,7 +273,7 @@ export async function notifyAffectedCustomers(bugKey) {
       continue;
     }
     try {
-      const message = fixMessageTemplate(bug, t, record.fixReport);
+      const message = fixMessageTemplate(bug, t, record.fixReport, config.templates);
       await jira.addPublicComment(t.key, message, 'app');
       await jira.transitionByName(t.key, config.notifyTransitionName, 'app');
       t.notifiedAt = now;
@@ -310,13 +316,16 @@ function twgStatus(results) {
   return { used: true, ok: true, ...(failed.length ? { note: `${failed.length} Teamwork Graph lookup(s) failed.` } : {}) };
 }
 
+/** The dev project an issue belongs to: itself if it's a dev project, else the one its service desk maps to. */
+const devProjectOfIssue = (issue) => (isDevProject(issue.projectKey) ? issue.projectKey : devProjectFor(issue.projectKey));
+
 /**
  * Similar work in the dev project (open or done) plus, from Teamwork Graph, each item's
  * pull requests and deployments. Shared by experts, knowledge risk and "what changed recently".
  */
 async function relatedWithDevWork(issue, { cloudId, keep = config.relatedKeep } = {}) {
   const terms = searchTerms(issue);
-  const candidates = (await jira.searchRelatedWork(config.devProjectKey, terms, config.relatedSearchMax, 'user')).filter(
+  const candidates = (await jira.searchRelatedWork(devProjectOfIssue(issue), terms, config.relatedSearchMax, 'user')).filter(
     (c) => c.key !== issue.key
   );
   const byKey = new Map(candidates.map((c) => [c.key, c]));
@@ -428,7 +437,7 @@ export async function getRecentChanges(issueKey, { cloudId, windowDays = 14 } = 
   const [anchor, { related, devWorkByKey, calls }, versions] = await Promise.all([
     firstReportDate(issue),
     relatedWithDevWork(issue, { cloudId, keep: 8 }),
-    jira.getProjectVersions(config.devProjectKey, 'user').catch(() => []),
+    jira.getProjectVersions(devProjectOfIssue(issue), 'user').catch(() => []),
   ]);
   const suspects = rankRecentChanges(anchor, { related, devWorkByKey, versions }, windowDays);
   return {
@@ -522,7 +531,7 @@ export async function getFixProgress(issueKey, { cloudId } = {}) {
 export async function assignBug(bugKey, accountId) {
   if (!/^[A-Za-z0-9:_-]{6,128}$/.test(String(accountId || ''))) throw new Error('Invalid account id');
   const bug = await jira.getIssue(bugKey, 'user');
-  if (bug.projectKey !== config.devProjectKey) throw new Error(`${bugKey} is not in the dev project ${config.devProjectKey}`);
+  if (!isDevProject(bug.projectKey)) throw new Error(`${bugKey} is not in a dev project (${devProjects().join(', ')})`);
   await jira.assignIssue(bugKey, accountId, 'user');
   return { bugKey, assigned: true };
 }
@@ -540,7 +549,7 @@ const PR_URL_RE = /^https:\/\/[^\s]{5,300}$/;
  */
 export async function reportFixReady(bugKey, input = {}, { source = 'coding agent' } = {}) {
   const bug = await jira.getIssue(bugKey, 'user');
-  if (bug.projectKey !== config.devProjectKey) throw new Error(`${bugKey} is not in the dev project ${config.devProjectKey}`);
+  if (!isDevProject(bug.projectKey)) throw new Error(`${bugKey} is not in a dev project (${devProjects().join(', ')})`);
 
   const check = checkCustomerSummary(input.customerSummary);
   if (!check.ok) {
@@ -577,7 +586,7 @@ export async function reportFixReady(bugKey, input = {}, { source = 'coding agen
       bug.statusCategory === 'done'
         ? 'The bug is already Done, so the automatic message will not fire again. Ask someone to press "Notify customers now" in Jira.'
         : 'Automatically, when the bug moves to Done.',
-    messagePreview: waiting.length ? fixMessageTemplate(bug, waiting[0], record.fixReport) : null,
+    messagePreview: waiting.length ? fixMessageTemplate(bug, waiting[0], record.fixReport, config.templates) : null,
   };
 }
 
@@ -612,7 +621,7 @@ export async function markFixed(bugKey) {
 /** Recently fixed bugs that look like this ticket: [{key, summary, confidence, reason, fixedAt}]. */
 export async function findRecentlyFixedMatches(ticket, as = 'app') {
   const fixed = await jira.searchRecentlyFixedBugs(
-    config.devProjectKey,
+    devProjectFor(ticket.projectKey),
     config.bugIssueType,
     config.regressionWindowDays,
     config.maxDuplicateCandidates,
@@ -637,6 +646,7 @@ const daysAgo = (iso) => {
  * flag it on the bug and leave an agent-only note on the ticket. Nothing is reopened automatically.
  */
 export async function checkNewTicket(ticketKey) {
+  if (!config.regressionWatch) return { flagged: false };
   const ticket = await jira.getIssue(ticketKey, 'app');
   if (ticket.projectType !== 'service_desk') return { flagged: false };
   if (await store.getTicketLink(ticketKey)) return { flagged: false };
@@ -679,6 +689,7 @@ export async function checkNewTicket(ticketKey) {
  * the bug was fixed, and the reply says it is still broken, flag it on the bug.
  */
 export async function checkCustomerReply(ticketKey, commentId) {
+  if (!config.regressionWatch) return { flagged: false };
   const link = await store.getTicketLink(ticketKey);
   if (!link?.bugKey || !link.notifiedAt) return { flagged: false };
   const [ticket, comment] = await Promise.all([jira.getIssue(ticketKey, 'app'), jira.getComment(ticketKey, commentId, 'app')]);
@@ -784,7 +795,7 @@ export async function listRegressions() {
  */
 export async function reopenAsRegression(bugKey, { extraTicketKey = null, reopenedBy = null } = {}) {
   const bug = await jira.getIssue(bugKey, 'user');
-  if (bug.projectKey !== config.devProjectKey) throw new Error(`${bugKey} is not in the dev project ${config.devProjectKey}`);
+  if (!isDevProject(bug.projectKey)) throw new Error(`${bugKey} is not in a dev project (${devProjects().join(', ')})`);
 
   let record = await store.getBugRecord(bugKey);
   const signals = (record.regressions || []).filter((r) => !r.dismissed);
@@ -819,6 +830,7 @@ export async function reopenAsRegression(bugKey, { extraTicketKey = null, reopen
   for (const t of record.tickets) {
     if (!again.has(t.key)) continue;
     t.reportedAgainAt = now;
+    delete t.lastUpdate; // they hear "started" / "fix ready" again for the new fix
     if (t.notifiedAt) {
       t.previouslyNotifiedAt = t.notifiedAt;
       delete t.notifiedAt;
@@ -842,7 +854,7 @@ export async function reopenAsRegression(bugKey, { extraTicketKey = null, reopen
   const told = [];
   for (const t of record.tickets.filter((x) => again.has(x.key))) {
     try {
-      await jira.addPublicComment(t.key, regressionAckMessage(t), 'user');
+      await jira.addPublicComment(t.key, regressionAckMessage(t, config.templates), 'user');
       told.push(t.key);
     } catch (e) {
       console.warn(`Regression reply on ${t.key} failed: ${e.message}`);
@@ -877,4 +889,155 @@ export async function dismissRegression(bugKey, ticketKey) {
   hit.forEach((r) => (r.dismissed = true));
   await store.saveBugRecord(bugKey, record);
   return { bugKey, ticketKey, dismissed: true };
+}
+
+/* ------------------------------------------------------------------ */
+/* Progress updates: waiting customers hear about milestones           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Post a short public update on every waiting ticket when the bug reaches a new milestone
+ * ("a developer has started", "a fix is being checked"). Each milestone is sent once per ticket.
+ * Runs as the app (called from the trigger and after report-fix-ready).
+ */
+export async function sendProgressUpdates(bugKey, bugIn = null) {
+  if (!config.progressUpdates) return { bugKey, milestone: null, sent: 0, disabled: true };
+  const bug = bugIn || (await jira.getIssue(bugKey, 'app'));
+  const record = await store.getBugRecord(bugKey);
+  const milestone = progressMilestone({ statusName: bug.statusName, statusCategory: bug.statusCategory, hasFixReport: !!record.fixReport });
+  if (!milestone) return { bugKey, milestone: null, sent: 0 };
+
+  const now = new Date().toISOString();
+  let sent = 0;
+  for (const t of record.tickets) {
+    if (!shouldSendUpdate(t, milestone)) continue;
+    try {
+      await jira.addPublicComment(t.key, progressMessage(milestone, t, config.templates), 'app');
+      t.lastUpdate = milestone;
+      t.lastUpdateAt = now;
+      sent += 1;
+    } catch (e) {
+      console.warn(`Progress update on ${t.key} failed: ${e.message}`);
+    }
+  }
+  if (sent) {
+    // Re-read so a link made in the meantime isn't lost, then copy our changes over.
+    const fresh = await store.getBugRecord(bugKey);
+    const byKey = Object.fromEntries(record.tickets.map((t) => [t.key, t]));
+    for (const t of fresh.tickets) {
+      if (byKey[t.key]?.lastUpdateAt === now) {
+        t.lastUpdate = milestone;
+        t.lastUpdateAt = now;
+      }
+    }
+    await store.saveBugRecord(bugKey, fresh);
+  }
+  return { bugKey, milestone, sent };
+}
+
+/* ------------------------------------------------------------------ */
+/* Customer-pain dashboard                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Every bug that came from support, with how much it's hurting customers now.
+ * Bugs the user can't see are left out (the Jira search runs as the user).
+ */
+export async function getDashboard({ now = new Date(), projectKey = null } = {}) {
+  const scope = projectKey && isDevProject(projectKey) ? [projectKey] : devProjects();
+  const all = (await store.listBugRecords()).filter(
+    ({ bugKey, record }) => scope.includes(projectOf(bugKey)) && (record.tickets?.length || record.regressions?.length)
+  );
+  const issues = await jira.searchByKeys(all.map((b) => b.bugKey), 'user');
+  const byKey = Object.fromEntries(issues.map((i) => [i.key, i]));
+
+  const rows = [];
+  for (const { bugKey, record } of all) {
+    const bug = byKey[bugKey];
+    if (!bug) continue;
+    const tickets = record.tickets || [];
+    const waiting = tickets.filter((t) => !t.notifiedAt);
+    const customers = new Set(tickets.map((t) => t.reporterAccountId || t.reporterName));
+    const waitingCustomers = new Set(waiting.map((t) => t.reporterAccountId || t.reporterName));
+    const oldestWait = waiting.map((t) => t.reportedAgainAt || t.created || t.linkedAt).filter(Boolean).sort()[0] || null;
+    const regressions = (record.regressions || []).filter((r) => !r.dismissed);
+    const open = bug.statusCategory !== 'done';
+    const waitingDays = daysSince(oldestWait, now);
+    rows.push({
+      bugKey,
+      summary: bug.summary,
+      status: bug.statusName,
+      statusCategory: bug.statusCategory,
+      priority: bug.priority,
+      assignee: bug.assignee?.name || null,
+      assigneeAccountId: bug.assignee?.accountId || null,
+      ticketCount: tickets.length,
+      customerCount: customers.size,
+      customersWaiting: open ? waitingCustomers.size : 0,
+      waitingDays: open ? waitingDays : 0,
+      lastUpdate: waiting.map((t) => t.lastUpdate).filter(Boolean).sort().pop() || null,
+      fixSummaryReady: !!record.fixReport,
+      regressions: regressions.length,
+      fixedAt: open ? null : record.fixedAt || bug.resolvedAt,
+      reopenedBefore: (record.previousFixes || []).length,
+      pain: open ? painScore({ customersWaiting: waitingCustomers.size, waitingDays, priority: bug.priority, regressed: (record.previousFixes || []).length > 0 }) : 0,
+    });
+  }
+
+  const openBugs = rows.filter((r) => r.statusCategory !== 'done').sort((a, b) => b.pain - a.pain || b.waitingDays - a.waitingDays);
+  const regressed = rows.filter((r) => r.regressions > 0).sort((a, b) => b.regressions - a.regressions);
+  const watching = rows
+    .filter((r) => r.statusCategory === 'done' && r.fixedAt && !r.regressions && daysSince(r.fixedAt, now) < config.regressionWindowDays)
+    .sort((a, b) => String(b.fixedAt).localeCompare(String(a.fixedAt)));
+  const unassigned = openBugs.filter((r) => !r.assignee && r.customersWaiting > 0);
+
+  return {
+    devProjectKey: scope.join(', '),
+    notADevProject: !!projectKey && !isDevProject(projectKey),
+    totals: {
+      openBugs: openBugs.length,
+      customersWaiting: openBugs.reduce((n, r) => n + r.customersWaiting, 0),
+      longestWaitDays: openBugs.reduce((n, r) => Math.max(n, r.waitingDays), 0),
+      unassigned: unassigned.length,
+      regressions: regressed.length,
+      watching: watching.length,
+    },
+    fixNext: openBugs.slice(0, 25),
+    regressed,
+    watching: watching.slice(0, 10),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Customer portal                                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Fix status for the customer viewing their request in the help center. Read as the app,
+ * because portal customers can't read the dev bug. Returns customer-safe fields only.
+ */
+export async function getPortalStatus(ticketKey) {
+  if (!config.portalStatus) return { enabled: false };
+  const link = await store.getTicketLink(ticketKey);
+  if (!link?.bugKey) return { enabled: true, escalated: false };
+  const record = await store.getBugRecord(link.bugKey);
+  const ticket = (record.tickets || []).find((t) => t.key === ticketKey);
+  if (!ticket) return { enabled: true, escalated: false };
+  let bugStatusCategory = null;
+  try {
+    bugStatusCategory = (await jira.getIssue(link.bugKey, 'app')).statusCategory;
+  } catch (e) {
+    console.warn(`Portal status: could not read ${link.bugKey}: ${e.message}`);
+  }
+  const reporters = new Set((record.tickets || []).map((t) => t.reporterAccountId || t.reporterName));
+  return {
+    enabled: true,
+    escalated: true,
+    ...portalStatus({
+      ticket,
+      bugStatusCategory,
+      fixSummary: record.fixReport?.customerSummary || null,
+      othersAffected: Math.max(0, reporters.size - 1),
+    }),
+  };
 }

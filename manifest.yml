@@ -16,6 +16,39 @@ modules:
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
   # ---------------------------------------------------------------
+  # Customer-pain dashboard: "what should we fix next?" (project sidebar)
+  # ---------------------------------------------------------------
+  jira:projectPage:
+    - key: customer-pain-page
+      resource: dashboard
+      resolver:
+        function: resolver
+      render: native
+      title: Customer pain
+
+  # ---------------------------------------------------------------
+  # Settings page for Jira admins (Apps > Manage apps sidebar)
+  # ---------------------------------------------------------------
+  jira:adminPage:
+    - key: settings-page
+      resource: settings
+      resolver:
+        function: settingsResolver
+      render: native
+      title: Bug Report Bridge settings
+
+  # ---------------------------------------------------------------
+  # Help center: customers see where the fix for their request is
+  # ---------------------------------------------------------------
+  jiraServiceManagement:portalRequestDetailPanel:
+    - key: portal-fix-status
+      resource: portal
+      resolver:
+        function: portalResolver
+      render: native
+      title: Fix status
+
+  # ---------------------------------------------------------------
   # Rovo agent + reusable actions (Best Agents bonus)
   # ---------------------------------------------------------------
   rovo:agent:
@@ -34,6 +67,7 @@ modules:
         - Where is the fix for this ticket?
         - What changed recently that could have caused this?
         - Which fixes didn't hold?
+        - What should we fix next?
       actions:
         - draft-bug-from-ticket
         - find-duplicate-bugs
@@ -49,6 +83,7 @@ modules:
         - set-person-away
         - check-regressions
         - reopen-as-regression
+        - get-customer-pain
 
   # ---------------------------------------------------------------
   # MCP server (Best app with MCP bonus). Exposes tools to Rovo Studio and
@@ -70,6 +105,7 @@ modules:
         - report-fix-ready
         - find-recent-changes
         - check-regressions
+        - get-customer-pain
 
   action:
     - key: get-support-context
@@ -343,6 +379,15 @@ modules:
           required: false
           description: Optional. A support ticket to link as another report of the problem, e.g. HELP-12
 
+    - key: get-customer-pain
+      name: Get customer pain overview
+      function: actionGetCustomerPain
+      actionVerb: GET
+      description: |
+        What should we fix next? Open bugs from support ranked by customers still waiting, days waited,
+        priority and regressions, with owner and what customers were told; plus fixes that didn't hold and fixes under watch.
+      inputs: {}
+
   # ---------------------------------------------------------------
   # Close the loop automatically when a bug moves to Done
   # ---------------------------------------------------------------
@@ -372,6 +417,10 @@ modules:
   function:
     - key: resolver
       handler: index.resolver
+    - key: settingsResolver
+      handler: index.settingsResolver
+    - key: portalResolver
+      handler: index.portalResolver
     - key: onIssueUpdated
       handler: index.onIssueUpdated
     - key: actionDraftBug
@@ -406,10 +455,18 @@ modules:
       handler: index.actionCheckRegressions
     - key: actionReopenRegression
       handler: index.actionReopenRegression
+    - key: actionGetCustomerPain
+      handler: index.actionGetCustomerPain
 
 resources:
   - key: panel
     path: src/frontend/index.jsx
+  - key: dashboard
+    path: src/frontend/dashboard.jsx
+  - key: settings
+    path: src/frontend/settings.jsx
+  - key: portal
+    path: src/frontend/portal.jsx
   - key: prompts
     path: resources/prompts
 
