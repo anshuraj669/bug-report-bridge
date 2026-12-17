@@ -28,6 +28,10 @@ export const DEFAULTS = Object.freeze({
   portalStatus: process.env.PORTAL_STATUS !== 'false',
   // Teamwork Graph (Preview): related work, pull requests, experts and their teams
   useTeamworkGraph: process.env.USE_TEAMWORK_GRAPH !== 'false',
+  // Key customer accounts (JSM organizations) and how much more their tickets count, e.g. [{ name: 'Acme', weight: 3 }]
+  orgWeights: [],
+  // Read SLA clocks on waiting tickets and rank bugs whose tickets are close to breaching higher
+  slaAwareness: process.env.SLA_AWARENESS !== 'false',
   // Customer message templates (null = built-in default, see heuristics.DEFAULT_TEMPLATES)
   templates: {},
 });
@@ -103,7 +107,29 @@ export function validateSettings(input = {}) {
   else out.priorityBumpTo = input.priorityBumpTo;
   num('regressionWindowDays', 1, 180);
   num('regressionThreshold', 0.3, 0.95);
-  for (const k of ['autoNotifyOnDone', 'progressUpdates', 'regressionWatch', 'portalStatus', 'useTeamworkGraph']) bool(k);
+  for (const k of ['autoNotifyOnDone', 'progressUpdates', 'regressionWatch', 'portalStatus', 'useTeamworkGraph', 'slaAwareness']) bool(k);
+
+  out.orgWeights = [];
+  const seenOrg = new Set();
+  for (const row of Array.isArray(input.orgWeights) ? input.orgWeights : []) {
+    const name = String(row?.name || '').trim();
+    if (!name && !row?.weight) continue;
+    const weight = Number(row?.weight);
+    if (!name || name.length > 100) {
+      problems.push('Each key account needs an organization name.');
+      continue;
+    }
+    if (!Number.isFinite(weight) || weight < 1 || weight > 10) {
+      problems.push(`The weight for ${name} must be between 1 and 10.`);
+      continue;
+    }
+    if (seenOrg.has(name.toLowerCase())) {
+      problems.push(`${name} is listed twice.`);
+      continue;
+    }
+    seenOrg.add(name.toLowerCase());
+    out.orgWeights.push({ name, weight: Math.round(weight * 10) / 10 });
+  }
   out.notifyTransitionName = String(input.notifyTransitionName ?? '').trim().slice(0, 60);
 
   out.templates = {};

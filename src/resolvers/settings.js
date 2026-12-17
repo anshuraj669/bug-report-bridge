@@ -6,6 +6,7 @@ import api, { route } from '@forge/api';
 import { currentSettings, saveSettings, resetSettings } from '../lib/settings';
 import { DEFAULTS } from '../config';
 import { DEFAULT_TEMPLATES, TEMPLATE_PLACEHOLDERS, unknownPlaceholders } from '../lib/heuristics';
+import { listOrganizations } from '../lib/jira';
 
 const resolver = new Resolver();
 
@@ -40,8 +41,17 @@ async function projects(typeKey) {
 resolver.define(
   'getSettings',
   adminOnly(async () => {
-    const [settings, software, serviceDesks] = await Promise.all([currentSettings(), projects('software'), projects('service_desk')]);
+    const [settings, software, serviceDesks, organizations] = await Promise.all([
+      currentSettings(),
+      projects('software'),
+      projects('service_desk'),
+      listOrganizations('user').catch((e) => {
+        console.warn(`Organization list failed: ${e.message}`);
+        return [];
+      }),
+    ]);
     return {
+      organizations,
       settings,
       defaults: { ...DEFAULTS, templates: {} },
       defaultTemplates: DEFAULT_TEMPLATES,

@@ -763,14 +763,15 @@ export function progressMessage(milestone, ticket, templates = null) {
 const PRIORITY_WEIGHT = { highest: 1.5, critical: 1.5, blocker: 1.5, high: 1.25, medium: 1, low: 0.8, lowest: 0.7 };
 
 /**
- * How much is this bug hurting customers right now? Customers still waiting count most,
- * weighted by how long they've waited (diminishing) and priority; a regression doubles it.
+ * How much is this bug hurting customers right now? Customers still waiting count most
+ * (weighted by their account, see impact.accountImpact), then how long they've waited (diminishing),
+ * priority, and SLA risk; a regression doubles it.
  */
-export function painScore({ customersWaiting = 0, waitingDays = 0, priority = '', regressed = false }) {
+export function painScore({ customersWaiting = 0, waitingDays = 0, priority = '', regressed = false, slaFactor = 1 }) {
   if (!customersWaiting) return 0;
   const wait = 1 + Math.log2(1 + Math.max(0, waitingDays)) / 2; // 0d → 1, 3d → 2, 15d → 3
   const p = PRIORITY_WEIGHT[String(priority).toLowerCase()] ?? 1;
-  return Math.round(customersWaiting * wait * p * (regressed ? 2 : 1) * 10) / 10;
+  return Math.round(customersWaiting * wait * p * (regressed ? 2 : 1) * slaFactor * 10) / 10;
 }
 
 /** Whole days between an ISO date and now. */

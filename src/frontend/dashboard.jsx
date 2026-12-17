@@ -3,8 +3,10 @@
 
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
+  BarChart,
   Box,
   Button,
+  DonutChart,
   DynamicTable,
   Heading,
   Inline,
@@ -56,12 +58,68 @@ const bugLink = (key) => (
   </Link>
 );
 
+function SlaCell({ sla }) {
+  if (!sla?.soonest) return <Text size="small">-</Text>;
+  if (sla.breached) return <Lozenge appearance="removed">{`${sla.breached} breached`}</Lozenge>;
+  const left = sla.soonest.friendly;
+  return sla.atRisk ? <Lozenge appearance="moved">{`${left} left`}</Lozenge> : <Text size="small">{`${left} left`}</Text>;
+}
+
+// What the app has done: the numbers a support lead shows their manager.
+function ValuePanel({ value }) {
+  if (!value?.ticketsLinked) return null;
+  const fixes = [
+    { label: 'Held', value: value.fixes.held },
+    { label: 'Under watch', value: value.fixes.watching },
+    { label: "Didn't hold", value: value.fixes.regressed },
+  ].filter((f) => f.value > 0);
+  return (
+    <Stack space="space.150">
+      <Heading as="h4">What Bug Report Bridge has done</Heading>
+      <Inline space="space.150" shouldWrap>
+        <Stat label="repeat reports linked, not re-triaged" value={value.duplicatesCaught} />
+        <Stat label="customer updates sent automatically" value={value.messages.total} />
+        <Stat label="hours of support time saved (est.)" value={value.hoursSaved} />
+        <Stat label="avg days until a customer heard it's fixed" value={value.avgDaysToTellFixed ?? '-'} />
+      </Inline>
+      <Text size="small">{`Estimate assumes ${value.assumptions}. Updates: ${value.messages.progress} progress, ${value.messages.fixed} "it's fixed", ${value.messages.reopened} "it's back, we're on it".`}</Text>
+      <Inline space="space.200" shouldWrap>
+        <Box xcss={xcss({ minWidth: '420px', flexGrow: 2 })}>
+          <BarChart
+            data={value.weekly}
+            xAccessor="week"
+            yAccessor="value"
+            colorAccessor="series"
+            title="Customer reports vs. automatic updates"
+            subtitle="Per week, last 8 weeks"
+            height={280}
+          />
+        </Box>
+        {fixes.length > 0 && (
+          <Box xcss={xcss({ minWidth: '260px', flexGrow: 1 })}>
+            <DonutChart
+              data={fixes}
+              colorAccessor="label"
+              labelAccessor="label"
+              valueAccessor="value"
+              title="Did the fixes hold?"
+              height={280}
+            />
+          </Box>
+        )}
+      </Inline>
+    </Stack>
+  );
+}
+
 function FixNextTable({ rows }) {
   const head = {
     cells: [
       { key: 'rank', content: '#' },
       { key: 'bug', content: 'Bug' },
       { key: 'waiting', content: 'Customers waiting' },
+      { key: 'accounts', content: 'Accounts' },
+      { key: 'sla', content: 'SLA' },
       { key: 'days', content: 'Waiting for' },
       { key: 'status', content: 'Status' },
       { key: 'owner', content: 'Owner' },
@@ -86,6 +144,18 @@ function FixNextTable({ rows }) {
         ),
       },
       { key: 'waiting', content: <Strong>{`${r.customersWaiting} of ${r.customerCount}`}</Strong> },
+      {
+        key: 'accounts',
+        content: r.accounts ? (
+          <Stack space="space.025">
+            {r.keyAccounts?.length > 0 && <Lozenge appearance="moved">Key account</Lozenge>}
+            <Text size="small">{r.accounts}</Text>
+          </Stack>
+        ) : (
+          <Text size="small">-</Text>
+        ),
+      },
+      { key: 'sla', content: <SlaCell sla={r.sla} /> },
       { key: 'days', content: <Text>{r.customersWaiting ? plural(r.waitingDays, 'day') : '-'}</Text> },
       {
         key: 'status',
@@ -145,7 +215,7 @@ function App() {
         <Stack space="space.050">
           <Heading as="h2">Customer pain</Heading>
           <Text size="small">
-            {`Bugs escalated from support in ${data.devProjectKey}, ranked by customers still waiting, how long they've waited, priority and regressions.`}
+            {`Bugs escalated from support in ${data.devProjectKey}, ranked by customers still waiting (key accounts count more), how long they've waited, priority, SLA risk and regressions.`}
           </Text>
         </Stack>
         <Button onClick={load} isDisabled={loading}>
@@ -166,6 +236,12 @@ function App() {
         <Stat label="unassigned" value={totals.unassigned} appearance={totals.unassigned ? 'moved' : undefined} />
         <Stat label="fixes that didn't hold" value={totals.regressions} appearance={totals.regressions ? 'removed' : undefined} />
         <Stat label="fixes under watch" value={totals.watching} appearance={totals.watching ? 'inprogress' : undefined} />
+        <Stat label="key accounts waiting" value={totals.keyAccountsWaiting} appearance={totals.keyAccountsWaiting ? 'moved' : undefined} />
+        <Stat
+          label={totals.slaBreached ? 'SLAs breached' : 'SLAs at risk'}
+          value={totals.slaBreached || totals.slaAtRisk}
+          appearance={totals.slaBreached ? 'removed' : totals.slaAtRisk ? 'moved' : undefined}
+        />
       </Inline>
 
       {top && top.customersWaiting > 0 && (
@@ -174,6 +250,8 @@ function App() {
             {`${top.summary}: ${plural(top.customersWaiting, 'customer')} waiting for ${plural(top.waitingDays, 'day')}`}
             {top.assignee ? `, owned by ${top.assignee}.` : ', and nobody owns it yet. Open the bug to see who knows this area.'}
           </Text>
+          {top.keyAccounts?.length > 0 && <Text>{`Key accounts: ${top.accounts}.`}</Text>}
+          {top.sla?.soonest && <Text>{top.sla.breached ? `SLA breached: ${top.sla.label}.` : `SLA: ${top.sla.label}.`}</Text>}
         </SectionMessage>
       )}
 
@@ -195,6 +273,8 @@ function App() {
         <Heading as="h4">Fix next</Heading>
         <FixNextTable rows={fixNext} />
       </Stack>
+
+      <ValuePanel value={data.value} />
 
       {watching.length > 0 && (
         <Stack space="space.100">

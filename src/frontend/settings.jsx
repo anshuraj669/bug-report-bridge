@@ -136,6 +136,9 @@ function App() {
     }
   };
 
+  const orgs = s.orgWeights || [];
+  const setOrg = (i, field, value) => set('orgWeights', orgs.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
+  const orgOptions = (info.organizations || []).map((name) => ({ label: name, value: name }));
   const map = s.projectMap || [];
   const setRow = (i, field, value) => set('projectMap', map.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
 
@@ -183,6 +186,38 @@ function App() {
         <ToggleRow id="regression" label="Regression watch" value={s.regressionWatch} onChange={(v) => set('regressionWatch', v)} help="Flag new matching tickets and 'still broken' replies after a fix." />
         <ToggleRow id="portal" label="Show fix status in the help center" value={s.portalStatus} onChange={(v) => set('portalStatus', v)} help="Customers see the stage of the fix on their request." />
         <ToggleRow id="twg" label="Use Teamwork Graph" value={s.useTeamworkGraph} onChange={(v) => set('useTeamworkGraph', v)} help="Experts, pull requests and fix progress. Off: Jira data only." />
+        <ToggleRow id="sla" label="SLA awareness" value={s.slaAwareness} onChange={(v) => set('slaAwareness', v)} help="Show SLA time left on waiting tickets and rank bugs about to breach higher." />
+      </Section>
+
+      <Section
+        title="Key accounts"
+        description="Customers in these JSM organizations count more when ranking bugs. Weight 3 means one of their customers waiting counts like three."
+      >
+        {!orgOptions.length && <Text>No JSM organizations found. Add organizations in your service desk to use this.</Text>}
+        {orgs.map((row, i) => (
+          <Inline key={i} space="space.100" alignBlock="center" shouldWrap>
+            <Box xcss={xcss({ minWidth: '260px' })}>
+              <Select
+                placeholder="Organization"
+                options={orgOptions}
+                value={row.name ? { label: row.name, value: row.name } : null}
+                onChange={(v) => setOrg(i, 'name', v?.value || '')}
+              />
+            </Box>
+            <Box xcss={xcss({ width: '90px' })}>
+              <Textfield aria-label="Weight" type="number" value={String(row.weight ?? '')} onChange={(e) => setOrg(i, 'weight', Number(e.target.value))} />
+            </Box>
+            <Text size="small">× weight</Text>
+            <Button appearance="subtle" onClick={() => set('orgWeights', orgs.filter((_, j) => j !== i))}>
+              Remove
+            </Button>
+          </Inline>
+        ))}
+        {orgOptions.length > 0 && (
+          <Inline>
+            <Button onClick={() => set('orgWeights', [...orgs, { name: '', weight: 3 }])}>Add key account</Button>
+          </Inline>
+        )}
       </Section>
 
       <Section title="Rules">

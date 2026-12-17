@@ -729,6 +729,22 @@ function BugView({ state, reload }) {
       <Text>
         First report: {fmtDate(impact.firstReport)} · Latest: {fmtDate(impact.latestReport)}
       </Text>
+      {impact.keyAccounts?.length > 0 && (
+        <SectionMessage appearance="warning" title={`Key account${impact.keyAccounts.length === 1 ? '' : 's'} affected`}>
+          <Text>{impact.accountsLabel}</Text>
+        </SectionMessage>
+      )}
+      {!impact.keyAccounts?.length && impact.accountsLabel && <Text>Accounts: {impact.accountsLabel}</Text>}
+      {impact.sla?.breached > 0 && (
+        <SectionMessage appearance="error" title={`SLA breached on ${impact.sla.breached} ticket${impact.sla.breached === 1 ? '' : 's'}`}>
+          <Text>{impact.sla.label}. Support can't close these tickets until this bug is fixed.</Text>
+        </SectionMessage>
+      )}
+      {!impact.sla?.breached && impact.sla?.soonest && (
+        <SectionMessage appearance={impact.sla.atRisk ? 'warning' : 'information'} title={impact.sla.atRisk ? 'SLA at risk' : 'SLA'}>
+          <Text>{impact.sla.label}</Text>
+        </SectionMessage>
+      )}
 
       <Stack space="space.050">
         {impact.tickets.map((t) => (

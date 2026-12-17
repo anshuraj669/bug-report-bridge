@@ -18,6 +18,8 @@ const valid = {
   regressionThreshold: 0.6,
   portalStatus: true,
   useTeamworkGraph: false,
+  slaAwareness: true,
+  orgWeights: [{ name: 'Bancly Inc', weight: 3 }, { name: '', weight: '' }],
   templates: { started: 'Hi {name}, someone is on it now: "{summary}".', fixed: '' },
 };
 
@@ -81,4 +83,13 @@ test('portal status steps and wording', () => {
   assert.equal(again.stage, 'Being worked on');
   assert.equal(again.whatChanged, null);
   assert.match(again.othersAffected, /1 other customer has/);
+});
+
+test('key account weights: kept, deduplicated, and bad rows reported', () => {
+  const ok = validateSettings(valid);
+  assert.deepEqual(ok.settings.orgWeights, [{ name: 'Bancly Inc', weight: 3 }]);
+  const bad = validateSettings({ ...valid, orgWeights: [{ name: 'Acme', weight: 50 }, { name: 'X', weight: 2 }, { name: 'x', weight: 2 }, { name: '', weight: 2 }] });
+  assert.ok(bad.problems.some((p) => p.includes('Acme')));
+  assert.ok(bad.problems.some((p) => p.includes('listed twice')));
+  assert.ok(bad.problems.some((p) => p.includes('organization name')));
 });

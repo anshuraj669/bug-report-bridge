@@ -27,6 +27,7 @@ import {
   daysSince,
   portalStatus,
 } from '../lib/heuristics';
+import { accountImpact, accountsLabel, urgentSla, slaRisk, slaFactor, slaLabel, logSent, valueStats } from '../lib/impact';
 
 /** Which view should the panel show for this issue? */
 export async function getPanelState(issueKey, as = 'user') {
@@ -52,7 +53,7 @@ export async function getPanelState(issueKey, as = 'user') {
   }
 
   if (isDevProject(issue.projectKey)) {
-    return { mode: 'bug', issue, impact: await getImpact(issueKey) };
+    return { mode: 'bug', issue, impact: await getImpact(issueKey, { bugStatusCategory: issue.statusCategory }) };
   }
 
   return { mode: 'none', issue, devProjectKey: devProjects().join(', ') };
@@ -151,13 +152,60 @@ export async function askCustomer(ticketKey, message, as = 'user') {
   return { ok: true };
 }
 
+/**
+ * Accounts and SLA risk for a set of bugs, read as the app (ticket metadata only: organization
+ * names and SLA time left, never customer text). bugs: [{ bugKey, tickets, open }].
+ * Returns { [bugKey]: { accounts, sla } }. Failures degrade to "no data", never an error.
+ */
+async function businessContext(bugs, { maxSlaReads = 60 } = {}) {
+  const allKeys = bugs.flatMap((b) => b.tickets.map((t) => t.key));
+  let orgs = {};
+  try {
+    orgs = await jira.getTicketOrganizations(allKeys, 'app');
+  } catch (e) {
+    console.warn(`Organizations unavailable: ${e.message.slice(0, 120)}`);
+  }
+
+  // SLA clocks only matter for customers still waiting on an open bug.
+  const slaKeys = config.slaAwareness
+    ? bugs.filter((b) => b.open).flatMap((b) => b.tickets.filter((t) => !t.notifiedAt).map((t) => t.key)).slice(0, maxSlaReads)
+    : [];
+  const clocks = {};
+  for (let i = 0; i < slaKeys.length; i += 10) {
+    await Promise.all(
+      slaKeys.slice(i, i + 10).map(async (k) => {
+        const values = await jira.getSla(k, 'app');
+        clocks[k] = values ? urgentSla(values) : null;
+      })
+    );
+  }
+
+  const out = {};
+  for (const b of bugs) {
+    const accounts = accountImpact(b.tickets, orgs, config.orgWeights, { waitingOnly: b.open });
+    const mine = Object.fromEntries(b.tickets.filter((t) => t.key in clocks).map((t) => [t.key, clocks[t.key]]));
+    const sla = config.slaAwareness ? slaRisk(mine) : null;
+    out[b.bugKey] = { accounts, sla: sla && { ...sla, label: slaLabel(sla.soonest) } };
+  }
+  return out;
+}
+
 /** Customer impact summary for a bug. */
-export async function getImpact(bugKey) {
+export async function getImpact(bugKey, { bugStatusCategory = null } = {}) {
   const record = await store.getBugRecord(bugKey);
   const tickets = record.tickets || [];
   const customers = new Set(tickets.map((t) => t.reporterAccountId || t.reporterName));
   const dates = tickets.map((t) => t.linkedAt).sort();
+  let business = { accounts: null, sla: null };
+  if (tickets.length) {
+    const open = bugStatusCategory !== 'done';
+    business = (await businessContext([{ bugKey, tickets, open }]))[bugKey];
+  }
   return {
+    accounts: business.accounts?.accounts || [],
+    keyAccounts: business.accounts?.keyAccounts || [],
+    accountsLabel: accountsLabel(business.accounts?.accounts || []),
+    sla: business.sla,
     bugKey,
     ticketCount: tickets.length,
     customerCount: customers.size,
@@ -277,6 +325,7 @@ export async function notifyAffectedCustomers(bugKey) {
       await jira.addPublicComment(t.key, message, 'app');
       await jira.transitionByName(t.key, config.notifyTransitionName, 'app');
       t.notifiedAt = now;
+      logSent(t, 'fixed', now);
       await store.markTicketNotified(t.key, bugKey, now);
       results.push({ key: t.key, status: 'notified' });
     } catch (e) {
@@ -855,11 +904,13 @@ export async function reopenAsRegression(bugKey, { extraTicketKey = null, reopen
   for (const t of record.tickets.filter((x) => again.has(x.key))) {
     try {
       await jira.addPublicComment(t.key, regressionAckMessage(t, config.templates), 'user');
+      logSent(t, 'reopened', new Date().toISOString());
       told.push(t.key);
     } catch (e) {
       console.warn(`Regression reply on ${t.key} failed: ${e.message}`);
     }
   }
+  if (told.length) await store.saveBugRecord(bugKey, record);
 
   const prev = record.previousFixes[record.previousFixes.length - 1];
   await jira
@@ -915,6 +966,7 @@ export async function sendProgressUpdates(bugKey, bugIn = null) {
       await jira.addPublicComment(t.key, progressMessage(milestone, t, config.templates), 'app');
       t.lastUpdate = milestone;
       t.lastUpdateAt = now;
+      logSent(t, milestone, now);
       sent += 1;
     } catch (e) {
       console.warn(`Progress update on ${t.key} failed: ${e.message}`);
@@ -928,6 +980,7 @@ export async function sendProgressUpdates(bugKey, bugIn = null) {
       if (byKey[t.key]?.lastUpdateAt === now) {
         t.lastUpdate = milestone;
         t.lastUpdateAt = now;
+        t.sent = byKey[t.key].sent;
       }
     }
     await store.saveBugRecord(bugKey, fresh);
@@ -951,10 +1004,15 @@ export async function getDashboard({ now = new Date(), projectKey = null } = {})
   const issues = await jira.searchByKeys(all.map((b) => b.bugKey), 'user');
   const byKey = Object.fromEntries(issues.map((i) => [i.key, i]));
 
+  const visible = all.filter(({ bugKey }) => byKey[bugKey]);
+  const business = await businessContext(
+    visible.map(({ bugKey, record }) => ({ bugKey, tickets: record.tickets || [], open: byKey[bugKey].statusCategory !== 'done' }))
+  );
+
   const rows = [];
-  for (const { bugKey, record } of all) {
+  for (const { bugKey, record } of visible) {
     const bug = byKey[bugKey];
-    if (!bug) continue;
+    const { accounts, sla } = business[bugKey];
     const tickets = record.tickets || [];
     const waiting = tickets.filter((t) => !t.notifiedAt);
     const customers = new Set(tickets.map((t) => t.reporterAccountId || t.reporterName));
@@ -980,7 +1038,18 @@ export async function getDashboard({ now = new Date(), projectKey = null } = {})
       regressions: regressions.length,
       fixedAt: open ? null : record.fixedAt || bug.resolvedAt,
       reopenedBefore: (record.previousFixes || []).length,
-      pain: open ? painScore({ customersWaiting: waitingCustomers.size, waitingDays, priority: bug.priority, regressed: (record.previousFixes || []).length > 0 }) : 0,
+      accounts: accountsLabel(accounts.accounts),
+      keyAccounts: accounts.keyAccounts,
+      sla: open ? sla : null,
+      pain: open
+        ? painScore({
+            customersWaiting: accounts.weightedWaiting,
+            waitingDays,
+            priority: bug.priority,
+            regressed: (record.previousFixes || []).length > 0,
+            slaFactor: slaFactor(sla),
+          })
+        : 0,
     });
   }
 
@@ -1001,7 +1070,14 @@ export async function getDashboard({ now = new Date(), projectKey = null } = {})
       unassigned: unassigned.length,
       regressions: regressed.length,
       watching: watching.length,
+      keyAccountsWaiting: new Set(openBugs.filter((r) => r.customersWaiting).flatMap((r) => r.keyAccounts)).size,
+      slaBreached: openBugs.reduce((n, r) => n + (r.sla?.breached || 0), 0),
+      slaAtRisk: openBugs.reduce((n, r) => n + (r.sla?.atRisk || 0), 0),
     },
+    value: valueStats(
+      visible.map(({ bugKey, record }) => ({ bugKey, record, statusCategory: byKey[bugKey].statusCategory })),
+      { now, windowDays: config.regressionWindowDays }
+    ),
     fixNext: openBugs.slice(0, 25),
     regressed,
     watching: watching.slice(0, 10),

@@ -260,3 +260,58 @@ export async function transitionByName(key, nameContains, as = 'app') {
     return false;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Customer accounts and SLAs (Jira Service Management)                */
+/* ------------------------------------------------------------------ */
+
+const ORG_FIELD_TYPE = 'com.atlassian.servicedesk:sd-customer-organizations';
+let orgFieldId; // the field id differs per site; looked up once per runtime instance
+
+async function organizationsField(as) {
+  if (orgFieldId !== undefined) return orgFieldId;
+  const fields = await call(as, route`/rest/api/3/field`);
+  orgFieldId = (fields || []).find((f) => f.schema?.custom === ORG_FIELD_TYPE)?.id || null;
+  return orgFieldId;
+}
+
+/** Organization names on each ticket: { 'ITS-1': ['Acme'] }. Empty when JSM organizations aren't used. */
+export async function getTicketOrganizations(keys, as = 'app') {
+  const safe = [...new Set(keys)].filter((k) => /^[A-Z][A-Z0-9_]+-\d+$/.test(k));
+  if (!safe.length) return {};
+  const field = await organizationsField(as);
+  if (!field) return {};
+  const out = {};
+  for (let i = 0; i < safe.length; i += 100) {
+    const data = await call(as, route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      body: JSON.stringify({ jql: `key in (${safe.slice(i, i + 100).join(',')})`, maxResults: 100, fields: [field] }),
+    });
+    for (const issue of data?.issues || []) out[issue.key] = (issue.fields[field] || []).map((o) => o.name).filter(Boolean);
+  }
+  return out;
+}
+
+/** SLA clocks on a request (JSM /request/{key}/sla values), or null if unavailable. */
+export async function getSla(key, as = 'app') {
+  try {
+    const data = await call(as, route`/rest/servicedeskapi/request/${key}/sla?limit=20`);
+    return data?.values || [];
+  } catch (e) {
+    console.warn(`SLA read for ${key} failed: ${e.message.slice(0, 120)}`);
+    return null;
+  }
+}
+
+/** Every JSM organization on the site (settings page). */
+export async function listOrganizations(as = 'user', max = 500) {
+  const out = [];
+  let start = 0;
+  for (;;) {
+    const data = await call(as, route`/rest/servicedeskapi/organization?start=${start}&limit=50`);
+    for (const o of data?.values || []) out.push(o.name);
+    if (data?.isLastPage !== false || out.length >= max || !(data?.values || []).length) break;
+    start += data.values.length;
+  }
+  return out;
+}

@@ -68,6 +68,7 @@ modules:
         - What changed recently that could have caused this?
         - Which fixes didn't hold?
         - What should we fix next?
+        - Which SLAs or key accounts are at risk because of a bug?
       actions:
         - draft-bug-from-ticket
         - find-duplicate-bugs
@@ -384,8 +385,8 @@ modules:
       function: actionGetCustomerPain
       actionVerb: GET
       description: |
-        What should we fix next? Open bugs from support ranked by customers still waiting, days waited,
-        priority and regressions, with owner and what customers were told; plus fixes that didn't hold and fixes under watch.
+        What to fix next: support bugs ranked by customers waiting (key accounts weigh more), wait, priority,
+        SLA risk and regressions, with owner, accounts and SLA left; plus regressions and time saved.
       inputs: {}
 
   # ---------------------------------------------------------------

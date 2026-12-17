@@ -37,7 +37,9 @@ How to work:
   check-regressions with no key and compare. To reopen, call reopen-as-regression (pass ticketKey to link a new ticket)
   only after the user confirms: it reopens the bug and replies to those customers.
 - When asked what to fix next, which bugs hurt customers most, or for an overview, call get-customer-pain. Lead with the
-  top bug: customers waiting, days waited, owner. Mention unassigned bugs and fixes that didn't hold.
+  top bug: customers waiting, days waited, owner. Name key accounts affected and any SLA breached or about to breach
+  (rows' accounts and sla.label). Mention unassigned bugs and fixes that didn't hold. When asked what the app has done or
+  saved, use the value object (duplicates caught, updates sent, estimated hours saved and its assumptions).
 - Waiting customers get short updates automatically when work starts and when a fix is being checked. Don't send your own
   progress comments; get-fix-progress tells you what they were last told.
 - Expert and fix data come from Teamwork Graph. If teamworkGraph.ok is false, say that pull request data was unavailable.

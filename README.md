@@ -39,13 +39,19 @@ A **Fix status** panel on the customer's request in the help center shows where 
 ### For leads (Customer pain dashboard)
 
 A **Customer pain** page in the project sidebar answers "what should we fix next?":
-- Totals: customers waiting, open bugs, longest wait, unassigned bugs, fixes that didn't hold, fixes under watch.
-- **Fix next** table, ranked by pain = customers still waiting × how long they've waited × priority, doubled for bugs that already regressed once. Shows the owner (or *Unassigned*) and what customers were last told.
+- Totals: customers waiting, open bugs, longest wait, unassigned bugs, fixes that didn't hold, fixes under watch, key accounts waiting, SLAs breached or at risk.
+- **Fix next** table, ranked by pain = customers still waiting (weighted by key account) × how long they've waited × priority × SLA risk, doubled for bugs that already regressed once. Shows the owner (or *Unassigned*), the accounts affected, SLA time left and what customers were last told.
 - **Fixes that may not have held** and **Recently fixed, under watch**.
+- **What Bug Report Bridge has done:** repeat reports linked instead of re-triaged, customer updates sent automatically, estimated support hours saved (assumptions shown), average days until a customer heard it's fixed, a weekly chart of reports vs. automatic updates, and a chart of fixes that held vs. didn't.
+
+### Key accounts and SLAs
+
+- **Key accounts:** tickets carry their JSM *Organizations*. Admins list important organizations with a weight (e.g. Bancly Inc ×3), so their waiting customers count more. The bug panel warns "Key account affected".
+- **SLA awareness:** SLA clocks keep running while a ticket waits on developers. The bug panel and dashboard show the most urgent running clock across waiting tickets ("ITS-6274: Time to resolution breaches in 1h 11m"). Bugs with a breached SLA rank 1.5× higher; under 4 hours left, 1.25×.
 
 ### For admins (settings page)
 
-Projects and service desk → dev project mapping, feature switches, matching rules, and editable customer messages with a live preview. Saved in app storage; only Jira admins can open or change it.
+Projects and service desk → dev project mapping, feature switches (including SLA awareness), key accounts with weights, matching rules, and editable customer messages with a live preview. Saved in app storage; only Jira admins can open or change it.
 
 ### Automatic
 
@@ -133,7 +139,7 @@ Every lookup is best effort: if Teamwork Graph fails, the panel and agent fall b
 
 ### Storage
 
-Forge KVS holds the ticket ↔ bug links, the fix report, regression signals, earlier fixes and away dates. Customer contact details are never returned by any action or tool.
+Forge KVS holds the ticket ↔ bug links (with a log of automatic updates sent), the fix report, regression signals, earlier fixes, away dates and settings. Organizations and SLA clocks are read live, not stored. Customer contact details are never stored or returned by any action or tool. See [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Project layout
 
@@ -146,6 +152,7 @@ src/config.js                    settings: defaults, validation, project mapping
 src/lib/settings.js              loads admin settings from storage
 src/core/bridge.js               business logic shared by panel, actions and triggers
 src/lib/heuristics.js            rule-based logic (pure, unit tested)
+src/lib/impact.js                key accounts, SLA risk, value stats (pure, unit tested)
 src/lib/jira.js                  Jira + JSM REST helpers
 src/lib/twg.js, twg-queries.js   Teamwork Graph client and queries
 src/lib/store.js                 Forge KVS storage
@@ -161,6 +168,7 @@ src/frontend/dashboard.jsx       UI Kit Customer pain project page
 src/frontend/settings.jsx        UI Kit admin settings page
 src/frontend/portal.jsx          UI Kit help center Fix status panel
 test/                            unit tests; fixtures/twg-schema.graphql validates the queries
+docs/                            privacy policy, security, support, Marketplace listing draft
 ```
 
 ## Setup
@@ -185,7 +193,7 @@ test/                            unit tests; fixtures/twg-schema.graphql validat
    forge deploy
    forge install --product jira
    ```
-6. **Tests:** `npm test` (48 tests). While developing: `forge tunnel` and `forge logs`.
+6. **Tests:** `npm test` (58 tests). While developing: `forge tunnel` and `forge logs`.
 
 ### Connect a coding agent
 
