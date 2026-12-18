@@ -217,7 +217,8 @@ modules:
           title: Assignee account id
           type: string
           required: false
-          description: Optional. accountId of the person to assign the new bug to, e.g. an expert from find-experts-and-related-work.
+          description: Optional. accountId of the person to assign the new bug to, e.g. an
+            expert from find-experts-and-related-work.
 
     - key: get-bug-customer-impact
       name: Get bug customer impact
@@ -292,7 +293,8 @@ modules:
           title: Summary for customers
           type: string
           required: true
-          description: 1-2 sentences on what the customer will notice now. No code, links, issue keys or jargon.
+          description: 1-2 sentences on what the customer will notice now. No code, links,
+            issue keys or jargon.
         prUrl:
           title: Pull request URL
           type: string
@@ -307,7 +309,8 @@ modules:
           title: Technical note
           type: string
           required: false
-          description: Optional note for the team (root cause, tests added). Never shown to customers.
+          description: Optional note for the team (root cause, tests added). Never shown
+            to customers.
 
     - key: find-recent-changes
       name: Find recent changes
@@ -359,7 +362,8 @@ modules:
           title: Issue key
           type: string
           required: false
-          description: Optional. A dev bug key or an escalated support ticket key. Leave empty to list all.
+          description: Optional. A dev bug key or an escalated support ticket key. Leave
+            empty to list all.
 
     - key: reopen-as-regression
       name: Reopen bug as a regression
@@ -378,7 +382,8 @@ modules:
           title: Support ticket key
           type: string
           required: false
-          description: Optional. A support ticket to link as another report of the problem, e.g. HELP-12
+          description: Optional. A support ticket to link as another report of the
+            problem, e.g. HELP-12
 
     - key: get-customer-pain
       name: Get customer pain overview
@@ -400,8 +405,8 @@ modules:
       filter:
         ignoreSelf: true
 
-  # Regression watch: new tickets that match a recently fixed bug, and
-  # customers replying "still broken" after the fix notice. Flag only.
+    # Regression watch: new tickets that match a recently fixed bug, and
+    # customers replying "still broken" after the fix notice. Flag only.
     - key: regression-new-ticket
       function: onIssueCreated
       events:
@@ -489,6 +494,13 @@ permissions:
     - read:graph:deployment:external
 
 app:
+  rovo:
+    tag: bridge
+    description: Turns support tickets into dev bugs with customer impact, fix status and regression watch
+    keywords:
+      - support-escalation
+      - customer-impact
+      - bugs
   runtime:
     name: nodejs22.x
     memoryMB: 256
