@@ -13,7 +13,7 @@ modules:
         function: resolver
       render: native
       title: Bug Report Bridge
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      icon: resource:icons;icon.svg
 
   # ---------------------------------------------------------------
   # Customer-pain dashboard: "what should we fix next?" (project sidebar)
@@ -473,6 +473,8 @@ resources:
     path: src/frontend/settings.jsx
   - key: portal
     path: src/frontend/portal.jsx
+  - key: icons
+    path: resources/icons
   - key: prompts
     path: resources/prompts
 
