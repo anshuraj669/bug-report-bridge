@@ -193,7 +193,7 @@ function App() {
         title="Key accounts"
         description="Customers in these JSM organizations count more when ranking bugs. Weight 3 means one of their customers waiting counts like three."
       >
-        {!orgOptions.length && <Text>No JSM organizations found. Add organizations in your service desk to use this.</Text>}
+        {!orgOptions.length && <Text>No organizations found on support tickets yet. Add customers to organizations in your service desk, and they appear here once they raise a request.</Text>}
         {orgs.map((row, i) => (
           <Inline key={i} space="space.100" alignBlock="center" shouldWrap>
             <Box xcss={xcss({ minWidth: '260px' })}>

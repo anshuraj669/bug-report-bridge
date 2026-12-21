@@ -303,15 +303,31 @@ export async function getSla(key, as = 'app') {
   }
 }
 
-/** Every JSM organization on the site (settings page). */
-export async function listOrganizations(as = 'user', max = 500) {
-  const out = [];
-  let start = 0;
-  for (;;) {
-    const data = await call(as, route`/rest/servicedeskapi/organization?start=${start}&limit=50`);
-    for (const o of data?.values || []) out.push(o.name);
-    if (data?.isLastPage !== false || out.length >= max || !(data?.values || []).length) break;
-    start += data.values.length;
-  }
-  return out;
+/**
+ * Organization names seen on service desk tickets (settings page), most recently used first.
+ * Read from the tickets' Organizations field: listing organizations directly needs an extra
+ * JSM admin scope, and the ones that matter for ranking are the ones on tickets anyway.
+ */
+export async function listOrganizations(as = 'user', maxTickets = 500) {
+  const field = await organizationsField(as);
+  if (!field) return [];
+  const id = field.replace('customfield_', '');
+  const names = new Set();
+  let nextPageToken;
+  let seen = 0;
+  do {
+    const data = await call(as, route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      body: JSON.stringify({
+        jql: `cf[${id}] is not EMPTY ORDER BY updated DESC`,
+        maxResults: 100,
+        fields: [field],
+        ...(nextPageToken ? { nextPageToken } : {}),
+      }),
+    });
+    for (const issue of data?.issues || []) for (const o of issue.fields[field] || []) if (o?.name) names.add(o.name);
+    seen += (data?.issues || []).length;
+    nextPageToken = data?.nextPageToken;
+  } while (nextPageToken && seen < maxTickets);
+  return [...names];
 }
